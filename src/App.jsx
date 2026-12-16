@@ -4,6 +4,7 @@ import ConfirmDialog from './components/ConfirmDialog'
 import { Sales } from './components/salesContext'
 import { Editor } from './components/SalesEditor'
 import { Commercial, Header } from './components/Commercial'
+import MyDay from './components/MyDay'
 import { demoData, defaultUsers, initialConfig, dayKey, isOpen, inScope, withTaskOwners } from './lib/sales'
 const first = demoData()
 
@@ -24,23 +25,45 @@ export default function App() {
   const [deals, setDeals] = useState(first.deals)
   const [users, setUsers] = useState(defaultUsers)
   const [profile, setProfile] = useState('Coordinación')
-  const group = filters.owner === NONE ? 'Sin asignar' : filters.owner || 'Toda la fuerza comercial'
-  const setGroup = (value) => {
+  const listGroup = filters.owner === NONE ? 'Sin asignar' : filters.owner || 'Toda la fuerza comercial'
+  const [commGroup, setCommGroup] = useState('Toda la fuerza comercial')
+  const setListGroup = (value) => {
     setFilters((prev) => ({
       ...prev,
       owner: value === 'Sin asignar' ? NONE : value === 'Toda la fuerza comercial' ? '' : value,
     }))
     setListState((prev) => ({ ...prev, page: 1 }))
   }
+  // Contactos y las vistas comerciales conservan cada uno su propio criterio de responsable.
+  const group = tab === 'leads' ? listGroup : commGroup
+  const setGroup = (value) => (tab === 'leads' ? setListGroup(value) : setCommGroup(value))
   const [config, setConfig] = useState(initialConfig)
   const [campaigns, setCampaigns] = useState([])
   const [entry, setEntry] = useState(null)
   const [jump, setJump] = useState(null)
   const [today, setToday] = useState(dayKey())
+  const [now, setNow] = useState(() => new Date())
   useEffect(() => {
-    const timer = setInterval(() => setToday(dayKey()), 30000)
-    return () => clearInterval(timer)
+    const tick = () => {
+      const n = new Date()
+      setNow((p) => (Math.floor(p.getTime() / 60000) === Math.floor(n.getTime() / 60000) ? p : n))
+      setToday(dayKey(n))
+    }
+    const onVisible = () => document.visibilityState === 'visible' && tick()
+    const timer = setInterval(tick, 15000)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', tick)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', tick)
+    }
   }, [])
+  const [contactsView, setView] = useState('all')
+  const [jumpSeq, setJumpSeq] = useState(0)
+  const [dashStart, setDashStart] = useState('Mes')
+  const dayMemory = useRef({ key: '' })
+  const advisor = users.find((u) => u.role === 'Asesor' && u.active && u.name === profile) || null
   const contacts = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads])
   const scope = (name) => inScope(name, group, users)
   const mainRef = useRef(null)
@@ -108,6 +131,7 @@ export default function App() {
       setUsers(defaultUsers)
       setConfig(initialConfig)
       setProfile('Coordinación')
+      setCommGroup('Toda la fuerza comercial')
       setDeals([])
       setTab('leads')
       if (id === 'sales') {
@@ -137,23 +161,38 @@ export default function App() {
     else run()
   }
 
-  const go = (key, id = null, force = false) => {
-    if (key === tab && !id && !force) return
+  const go = (key, id = null, force = false, dest = null) => {
+    if (key === tab && !id && !force && !dest) return
     guard(() => {
       setTab(key)
       setJump(id)
+      if (id) setJumpSeq((v) => v + 1)
+      const advisorName = users.find((u) => u.role === 'Asesor' && u.name === force)?.name
+      if (key === 'leads' && id) setView('all')
+      if (key === 'leads' && advisorName && force && !id) setView('day')
+      if (key === 'dash') setDashStart(dest ? 'Semana' : 'Mes')
       setDirty(false)
+      if (dest) setCommGroup(dest)
       if (force) {
-        const name = users.find((u) => u.role === 'Asesor' && u.name === force)?.name
-        setGroup(name || 'Toda la fuerza comercial')
+        const name = advisorName
+        setCommGroup(name || 'Toda la fuerza comercial')
         setFilters({ ...EMPTY_FILTERS, owner: name || '' })
         setListState(INIT_LIST)
         setScenarioKey((v) => v + 1)
       }
-      requestAnimationFrame(() => mainRef.current?.focus())
+      if (!id) requestAnimationFrame(() => mainRef.current?.focus())
     }, dirty && !force)
   }
   const show = (kind, opts = {}) => setEntry({ kind, ...opts })
+  const changeView = (v) => {
+      setJump(null)
+      setView(v)
+      setDirty(false)
+    }
+  const setContactsView = (v) => guard(() => changeView(v))
+  const openContact = (id) => go('leads', id)
+  const openDash = () => go('dash', null, false, profile)
+  const openBoard = () => go('deals', null, false, profile)
   const commit = (v) => {
     const { kind, task, deal, user } = entry
     const date = dayKey()
@@ -274,15 +313,26 @@ export default function App() {
         setGroup,
         show,
         today,
+        now,
+        advisor,
+        contactsView,
+        setContactsView,
+        openContact,
+        openDash,
+        openBoard,
+        dashStart,
       }}
     >
       <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
         <Header scenario={<ScenarioPanel scenario={scenario} modified={modified} onApply={applyScenario} />} />
         <main ref={mainRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
-          {tab === 'leads' ? (
+          {tab === 'leads' && advisor && contactsView === 'day' ? (
+            <MyDay key={'day' + scenarioKey} memory={dayMemory} memKey={profile + '|' + scenarioKey} />
+          ) : tab === 'leads' ? (
             <LeadsView
-              key={scenarioKey}
+              key={scenarioKey + '-' + jumpSeq}
               initialId={jump}
+              onReturnDay={advisor && dayMemory.current.origin?.lead === jump && jump ? () => changeView('day') : null}
               leads={leads}
               listState={listState}
               setListState={setListState}

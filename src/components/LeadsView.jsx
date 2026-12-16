@@ -1,4 +1,5 @@
 import { Pulse } from './Commercial'
+import { ViewToggle } from './MyDay'
 import {Sales} from './salesContext'
 import {useContext} from 'react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -117,9 +118,9 @@ function SortTh({ label, k, sort, onSort, className = '' }) {
   )
 }
 
-export default function LeadsView({ initialId, leads, filters, setFilters, listState, setListState, scrollRef, guard, onDirtyChange, onCreate, lookup, onUpdateLead, onAddInteraction, onAddFollowup }) {
-  const [panel, setPanel] = useState(initialId?{mode:'detail',id:initialId}:null)
-  const {deals,users,scope,group,show}=useContext(Sales)
+export default function LeadsView({ initialId, onReturnDay, leads, filters, setFilters, listState, setListState, scrollRef, guard, onDirtyChange, onCreate, lookup, onUpdateLead, onAddInteraction, onAddFollowup }) {
+  const [panel, setPanel] =   useState(initialId==='new'?{mode:'new',phone:''}:initialId?{mode:'detail',id:initialId}:null)
+    const {deals,users,scope,group,show,advisor}=useContext(Sales)
   const customers=useMemo(()=>new Set(deals.filter(d=>d.stage==='Ganada').map(d=>d.lead)),[deals])
   const [notice, setNotice] = useState(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -293,6 +294,7 @@ export default function LeadsView({ initialId, leads, filters, setFilters, listS
     })
   }
   const closePanel = () => guard(() => {
+    if (onReturnDay && panel?.id === initialId) return onReturnDay()
     setPanel(null)
     setNotice(null)
     restoreFocus()
@@ -349,7 +351,8 @@ export default function LeadsView({ initialId, leads, filters, setFilters, listS
               </span>
               <span aria-live="polite" className="sr-only">{matches ? `Mostrando ${from} a ${to} de ${matches}. Página ${page} de ${pages}.` : 'Sin resultados.'}</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {advisor&&<ViewToggle/>}
               {!panel&&<button type="button" onClick={()=>show('inbox')} className={btnSecondary}><Icon name="message" className="h-4 w-4"/>WhatsApp</button>}
               <button ref={newBtnRef} type="button" onClick={(e) => openNew(e.currentTarget)} className={btnPrimary}>
               <Icon name="plus" className="h-4 w-4" /> Nuevo contacto

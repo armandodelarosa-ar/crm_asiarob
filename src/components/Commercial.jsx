@@ -3,6 +3,8 @@ import { useCRM, roles } from './salesContext'
 import { Icon } from './Icons'
 import { shift, startOfWeek, summary, money, shortDate, stages, isOpen, total, audience } from '../lib/sales'
 import { matchesQuery, queryDigits } from '../lib/person'
+import { classifyTasks } from '../lib/tasks'
+import { progress } from '../lib/myday'
 import { norm } from '../lib/text'
 import { btnPrimary, btnSecondary } from '../lib/ui'
 const nav = [
@@ -161,16 +163,18 @@ export function ContactSales({ lead }) {
   )
 }
 export function Pulse({ leads }) {
-  const { deals, go, today, scope } = useCRM()
+  const { deals, go, today, scope, now, group } = useCRM()
   const open = deals.filter((d) => isOpen(d) && scope(d.owner))
   const mine = deals.filter((d) => scope(d.owner))
   const won = summary(mine, 'Semana', today)
   const tasks = leads.flatMap((l) => l.tareas.filter((t) => scope(t.owner ?? l.responsable)))
-  const count = tasks.filter((x) => x.fechaHora.startsWith(today)).length
+  const info = classifyTasks(tasks, now)
+  const count = info.today.length
+  const late = info.overdue.length
   return (
     <div className="pulse">
       {[
-        ['calendar', 'Para hoy', count, 'actividades', 'tasks'],
+        ['calendar', 'Para hoy', count, 'por vencer · ' + late + (late === 1 ? ' vencida' : ' vencidas'), 'tasks'],
         [
           'target',
           'En negociación',
@@ -180,7 +184,7 @@ export function Pulse({ leads }) {
         ],
         ['chart', 'Ganado esta semana', money(won.sales), closures(won.won.length), 'dash'],
       ].map(([ic, label, val, sub, page]) => (
-        <button key={ic} onClick={() => go(page)}>
+        <button key={ic} onClick={() => go(page, null, false, group)} aria-label={`${label}: ${val}, ${sub.replace(' · ', ', ')}`}>
           <span className="metric-icon">
             <Icon name={ic} />
           </span>
@@ -469,13 +473,14 @@ function Clients() {
   )
 }
 function Dashboard() {
-  const { deals, users, scope, today, show, profile, go } = useCRM()
-  const [period, set] = useState('Mes')
+  const { deals, users, scope, today, show, profile, go, dashStart } = useCRM()
+  const [period, set] = useState(dashStart)
   const reps = users.filter((u) => u.role === 'Asesor' && scope(u.name))
   const rows = deals.filter((d) => scope(d.owner))
   const { sales, won } = summary(rows, period, today)
   const goalKey = period === 'Semana' ? 'week' : 'goal'
   const target = period === 'Hoy' ? 0 : reps.filter((r) => r.active).reduce((s, r) => s + r[goalKey], 0)
+  const tg = progress(sales, target)
   const open = rows.filter(isOpen)
   const board = reps
     .map((r) => ({
@@ -531,13 +536,13 @@ function Dashboard() {
               {period} · {shortDate(today)}
             </small>
           </div>
-          {target > 0 && (
+          {tg.valid && (
             <>
               <div className="goal">
-                <strong>{Math.round((sales / target) * 100)}%</strong> de {money(target)} ·{' '}
-                {sales >= target ? 'Meta alcanzada' : 'Faltan ' + money(target - sales)}
+                <strong>{tg.pctText}</strong> de {money(target)} ·{' '}
+                {tg.reached ? 'Meta alcanzada' : 'Faltan ' + money(tg.shortfall)}
               </div>
-              <progress aria-label="Avance de la cartera" value={Math.min(target, sales)} max={target} />
+              <progress aria-label="Avance de la cartera" aria-valuetext={`${tg.pctText}. ${tg.reached ? 'Meta alcanzada' : 'Faltan ' + money(tg.shortfall)}`} max={100} value={tg.bar} />
             </>
           )}
           {board.map((r, i) => (
@@ -549,13 +554,20 @@ function Dashboard() {
                 <span>{money(r.sales)}</span>
               </div>
               {period !== 'Hoy' && r.active ? (
-                <>
-                  <progress aria-label={r.name} max={r[goalKey]} value={Math.min(r.sales, r[goalKey])} />
-                  <small>
-                    {Math.round((100 * r.sales) / r[goalKey])}% de {money(r[goalKey])} ·{' '}
-                    {closures(r.won.length)}
-                  </small>
-                </>
+                (() => {
+                  const g = progress(r.sales, r[goalKey])
+                  return g.valid ? (
+                    <>
+                      <progress aria-label={r.name} aria-valuetext={`${g.pctText}. ${g.reached ? 'Meta alcanzada' : 'Faltan ' + money(g.shortfall)}`} max={100} value={g.bar} />
+                      <small>
+                        {g.pctText} de {money(g.goal)} · {g.reached ? 'meta alcanzada' : 'faltan ' + money(g.shortfall)} ·{' '}
+                        {closures(r.won.length)}
+                      </small>
+                    </>
+                  ) : (
+                    <small>Sin meta definida · {closures(r.won.length)}</small>
+                  )
+                })()
               ) : (
                 <small>{closures(r.won.length)}</small>
               )}

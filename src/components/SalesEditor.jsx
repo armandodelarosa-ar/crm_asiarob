@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { Icon } from './Icons'
 import { useCRM, roles } from './salesContext'
 import { shift, stages, isOpen, money } from '../lib/sales'
@@ -75,6 +75,21 @@ export function Editor({ entry, exit, commit }) {
   const [outcome, setOutcome] = useState('Pendiente')
   const [link, setLink] = useState(task?.deal || deal?.id || '')
   const ref = useRef(null)
+  const saved = useRef(null)
+  const askRef = useRef(null)
+  const wasAsk = useRef(false)
+  const remember = (a = document.activeElement) => {
+    if (!a || !ref.current?.contains(a) || !a.matches('input,select,textarea')) return
+    let start = null
+    let end = null
+    try {
+      start = a.selectionStart
+      end = a.selectionEnd
+    } catch {
+      /* tipos sin selección */
+    }
+    saved.current = { el: a, start, end }
+  }
   const current = contacts.get(id)
   const names = users.filter((u) => u.active && u.role === 'Asesor').map((u) => u.name)
   const suggested = deal?.owner || task?.owner || current?.responsable
@@ -89,10 +104,47 @@ export function Editor({ entry, exit, commit }) {
       : []
   useEffect(() => {
     const el = ref.current
+    const opener = document.activeElement
+    const row = opener?.closest?.('li')
+    const near = [row?.nextElementSibling, row?.previousElementSibling]
     el.showModal()
-    return () => el.close()
+    return () => {
+      el.close()
+      // Devuelve el foco al control de origen o, si desapareció, a una fila cercana o al contenido principal.
+      requestAnimationFrame(() => {
+        if (document.activeElement && document.activeElement !== document.body && !document.activeElement.closest('[inert]')) return
+        const visible = (n) => n?.isConnected && n.getClientRects().length > 0
+        const sib = near.filter(visible).map((n) => n.querySelector('button'))
+        const target = [opener, ...sib].find(visible) || document.getElementById('follow-title') || document.querySelector('main')
+        target?.focus()
+      })
+    }
   }, [])
-  const cancel = () => (dirty ? confirm(true) : exit())
+  useLayoutEffect(() => {
+    if (ask) {
+      wasAsk.current = true
+      askRef.current?.querySelector('button')?.focus()
+    } else if (wasAsk.current) {
+      wasAsk.current = false
+      const s = saved.current
+      if (s?.el?.isConnected) {
+        s.el.focus()
+        if (s.start != null) {
+          try {
+            s.el.setSelectionRange(s.start, s.end)
+          } catch {
+            /* ignorado */
+          }
+        }
+      }
+    }
+  }, [ask])
+  const cancel = () => {
+    if (dirty) {
+      remember()
+      confirm(true)
+    } else exit()
+  }
   const submit = (e) => {
     e.preventDefault()
     if (ask || kind === 'inbox') return
@@ -138,6 +190,7 @@ export function Editor({ entry, exit, commit }) {
     >
       <form
         onSubmit={submit}
+        onBlur={(e) => !ask && remember(e.target)}
         onChange={() => {
           if (kind !== 'inbox') edit(true)
           acceptPast(false)
@@ -459,7 +512,7 @@ export function Editor({ entry, exit, commit }) {
           {error && <p role="alert">{error}</p>}
         </div>
         {ask ? (
-          <div>
+          <div ref={askRef}>
             <p>¿Descartar los cambios pendientes?</p>
             <div className="actions">
               <Btn onClick={() => confirm(false)}>Seguir editando</Btn>

@@ -1,0 +1,328 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { parseLocal } from './lib/tasks'
+import ConfirmDialog from './components/ConfirmDialog'
+import { Sales } from './components/salesContext'
+import { Editor } from './components/SalesEditor'
+import { Commercial, Header } from './components/Commercial'
+import { demoData, defaultUsers, initialConfig, dayKey, isOpen, inScope, withTaskOwners } from './lib/sales'
+const first = demoData()
+
+import LeadsView, { EMPTY_FILTERS, NONE } from './components/LeadsView'
+
+import ScenarioPanel from './components/ScenarioPanel'
+import { seedLeads } from './lib/data'
+import { generateScenario, roundToMinute, SCENARIOS } from './lib/generator'
+import { normalizePhone } from './lib/phone'
+import { addToIndex, buildIndex, buildLead, exceptionValid, findByPhone } from './lib/person'
+
+const INIT_LIST = { sort: null, page: 1, size: 25 }
+
+export default function App() {
+  const [tab, setTab] = useState('leads')
+  const [leads, setLeads] = useState(() => withTaskOwners(first.leads))
+  const [filters, setFilters] = useState(EMPTY_FILTERS)
+  const [deals, setDeals] = useState(first.deals)
+  const [users, setUsers] = useState(defaultUsers)
+  const [profile, setProfile] = useState('Coordinación')
+  const group = filters.owner === NONE ? 'Sin asignar' : filters.owner || 'Toda la fuerza comercial'
+  const setGroup = (value) => {
+    setFilters((prev) => ({
+      ...prev,
+      owner: value === 'Sin asignar' ? NONE : value === 'Toda la fuerza comercial' ? '' : value,
+    }))
+    setListState((prev) => ({ ...prev, page: 1 }))
+  }
+  const [config, setConfig] = useState(initialConfig)
+  const [campaigns, setCampaigns] = useState([])
+  const [entry, setEntry] = useState(null)
+  const [jump, setJump] = useState(null)
+  const [today, setToday] = useState(dayKey())
+  useEffect(() => {
+    const timer = setInterval(() => setToday(dayKey()), 30000)
+    return () => clearInterval(timer)
+  }, [])
+  const contacts = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads])
+  const scope = (name) => inScope(name, group, users)
+  const mainRef = useRef(null)
+  const [dirty, setDirty] = useState(false)
+  const [pending, setPending] = useState(null)
+  const [scenario, setScenario] = useState({ id: 'sales' })
+  const [scenarioKey, setScenarioKey] = useState(0)
+  const [modified, setModified] = useState(false)
+  const [listState, setListState] = useState(INIT_LIST)
+  const scrollRef = useRef({ list: 0, outer: 0, focusId: null })
+  const counter = useRef(100)
+
+  const guard = useCallback(
+    (fn, isDirty = dirty) => {
+      if (isDirty) setPending({ fn })
+      else fn()
+    },
+    [dirty],
+  )
+
+  const nextId = (prefix) => `${prefix}-${++counter.current}`
+
+  const phoneIndex = useMemo(() => buildIndex(leads), [leads])
+  const indexRef = useRef(phoneIndex)
+  indexRef.current = phoneIndex
+  const leadsRef = useRef(leads)
+  leadsRef.current = leads
+  const lookup = useCallback((key) => {
+    const ids = findByPhone(indexRef.current, key)
+    if (!ids.length) return []
+    const set = new Set(ids)
+    return leadsRef.current.filter((l) => set.has(l.id))
+  }, [])
+
+  // Verificación central: un celular ya existente solo se acepta con excepción documentada.
+  const createLead = (data) => {
+    const phone = normalizePhone(data.celular)
+    const found = findByPhone(indexRef.current, phone.key)
+    if (found.length && !exceptionValid(data, phone.key, found)) return { conflict: found }
+    const lead = buildLead(data, nextId('lead'))
+    addToIndex(indexRef.current, lead)
+    setLeads((ls) => [lead, ...ls])
+    setModified(true)
+    return { ok: true, lead }
+  }
+  const updateLead = (id, fn) => {
+    setModified(true)
+    setLeads((ls) => ls.map((l) => (l.id === id ? fn(l) : l)))
+  }
+  const addInteraction = (id, data) => {
+    setModified(true)
+    const item = { id: nextId('int'), ...data }
+    setLeads((ls) => ls.map((l) => (l.id === id ? { ...l, interacciones: [item, ...l.interacciones] } : l)))
+  }
+  const addFollowup = (id, data) => {
+    setModified(true)
+    const item = { id: nextId('task'), owner: contacts.get(id)?.responsable || '', ...data }
+    setLeads((ls) => ls.map((l) => (l.id === id ? { ...l, tareas: [...l.tareas, item] } : l)))
+  }
+
+  const applyScenario = (id, reuseBase = false) => {
+    const run = () => {
+      setJump(null)
+      setCampaigns([])
+      setUsers(defaultUsers)
+      setConfig(initialConfig)
+      setProfile('Coordinación')
+      setDeals([])
+      setTab('leads')
+      if (id === 'sales') {
+        const next = demoData()
+        setLeads(withTaskOwners(next.leads))
+        setDeals(next.deals)
+        setScenario({ id })
+      } else if (id === 'original') {
+        setLeads(withTaskOwners(seedLeads))
+        setScenario({ id })
+      } else {
+        const size = SCENARIOS.find((s) => s.id === id).size
+        const base = reuseBase && scenario.meta ? parseLocal(scenario.meta.base) : roundToMinute()
+        const t0 = performance.now()
+        const result = generateScenario({ size, base })
+        setLeads(withTaskOwners(result.leads))
+        setScenario({ id, ...result, genMs: performance.now() - t0 })
+      }
+      setFilters(EMPTY_FILTERS)
+      setListState(INIT_LIST)
+      scrollRef.current = { list: 0, outer: 0, focusId: null }
+      setDirty(false)
+      setModified(false)
+      setScenarioKey((k) => k + 1)
+    }
+    if (dirty || modified) setPending({ fn: run, scenario: true })
+    else run()
+  }
+
+  const go = (key, id = null, force = false) => {
+    if (key === tab && !id && !force) return
+    guard(() => {
+      setTab(key)
+      setJump(id)
+      setDirty(false)
+      if (force) {
+        const name = users.find((u) => u.role === 'Asesor' && u.name === force)?.name
+        setGroup(name || 'Toda la fuerza comercial')
+        setFilters({ ...EMPTY_FILTERS, owner: name || '' })
+        setListState(INIT_LIST)
+        setScenarioKey((v) => v + 1)
+      }
+      requestAnimationFrame(() => mainRef.current?.focus())
+    }, dirty && !force)
+  }
+  const show = (kind, opts = {}) => setEntry({ kind, ...opts })
+  const commit = (v) => {
+    const { kind, task, deal, user } = entry
+    const date = dayKey()
+    if (kind === 'deal') {
+      const item = {
+        id: deal?.id || nextId('deal'),
+        lead: v.lead,
+        title: v.title.trim(),
+        owner: v.owner,
+        amount: Number(v.amount),
+        stage: v.stage,
+        due: v.due || deal?.due || date,
+        closed: isOpen(v) ? '' : date,
+        reason: v.reason || '',
+      }
+      setDeals((rows) => (deal ? rows.map((d) => (d.id === deal.id ? item : d)) : [item, ...rows]))
+      if (v.stage === 'Ganada') {
+        updateLead(v.lead, (l) => ({ ...l, responsable: l.responsable || v.owner }))
+      }
+    }
+    if (kind === 'task') {
+      const item = {
+        id: task?.id || nextId('task'),
+        accion: v.action.trim(),
+        owner: v.owner,
+        deal: v.link,
+        fechaHora: v.day + 'T' + v.time,
+      }
+      const done = v.outcome === 'Completada'
+      const log = done
+        ? {
+            id: nextId('int'),
+            fecha: date,
+            nota: v.action + ' · ' + v.reason,
+            tipo: 'Actividad completada',
+            deal: v.link,
+          }
+        : null
+      updateLead(v.lead, (l) => ({
+        ...l,
+        tareas: done
+          ? l.tareas.filter((x) => x.id !== task.id)
+          : task
+            ? l.tareas.map((x) => (x.id === task.id ? item : x))
+            : [...l.tareas, item],
+        interacciones: done ? [log, ...l.interacciones] : l.interacciones,
+      }))
+    }
+    if (kind === 'chat')
+      addInteraction(v.lead, {
+        tipo: 'Mensaje',
+        canal: 'WhatsApp',
+        fecha: date,
+        deal: v.link,
+        autor: profile,
+        direction: v.direction,
+        nota: '[Simulación · ' + v.direction + '] ' + v.body.trim(),
+      })
+    if (kind === 'contact')
+      updateLead(v.lead, (l) => ({
+        ...l,
+        email: v.email.trim(),
+        empresa: v.empresa.trim(),
+        optOut: !!v.optOut,
+      }))
+    if (kind === 'settings')
+      setConfig({ sender: v.sender, line: v.line, extra: v.extra.trim(), showSource: !!v.source })
+    if (kind === 'campaign') {
+      const record = {
+        id: nextId('mail'),
+        subject: v.subject,
+        body: v.body,
+        date,
+        segment: entry.segment,
+        count: entry.count,
+      }
+      setCampaigns((prev) => [record, ...prev])
+    }
+    if (kind === 'user') {
+      const row = {
+        week: 245000,
+        goal: 850000,
+        ...user,
+        id: user?.id || nextId('u'),
+        name: v.name.trim(),
+        team: v.team.trim(),
+        role: user?.role || v.role,
+        active: v.state === 'Activo',
+        reset: !!v.reset || user?.reset,
+      }
+      setUsers((arr) => (user ? arr.map((u) => (u.id === user.id ? row : u)) : [...arr, row]))
+      setGroup('Toda la fuerza comercial')
+      if (!row.active && row.name === profile) setProfile('Sistemas')
+    }
+    if (kind === 'goals')
+      setUsers((ls) =>
+        ls.map((u) => (v[u.id + 'm'] ? { ...u, week: Number(v[u.id + 'w']), goal: Number(v[u.id + 'm']) } : u)),
+      )
+    setModified(true)
+    setEntry(null)
+  }
+  return (
+    <Sales.Provider
+      value={{
+        tab,
+        go,
+        users,
+        profile,
+        setProfile,
+        guard,
+        leads,
+        contacts,
+        deals,
+        config,
+        campaigns,
+        scope,
+        group,
+        setGroup,
+        show,
+        today,
+      }}
+    >
+      <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
+        <Header scenario={<ScenarioPanel scenario={scenario} modified={modified} onApply={applyScenario} />} />
+        <main ref={mainRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
+          {tab === 'leads' ? (
+            <LeadsView
+              key={scenarioKey}
+              initialId={jump}
+              leads={leads}
+              listState={listState}
+              setListState={setListState}
+              filters={filters}
+              setFilters={setFilters}
+              scrollRef={scrollRef}
+              guard={guard}
+              onDirtyChange={setDirty}
+              onCreate={createLead}
+              lookup={lookup}
+              onUpdateLead={updateLead}
+              onAddInteraction={addInteraction}
+              onAddFollowup={addFollowup}
+            />
+          ) : (
+            <Commercial key={tab + scenarioKey} />
+          )}
+        </main>
+        {entry && <Editor key={entry.kind} entry={entry} exit={() => setEntry(null)} commit={commit} />}
+        {pending && (
+          <ConfirmDialog
+            {...(pending.scenario
+              ? {
+                  title: '¿Cambiar el escenario de prueba?',
+                  description: dirty
+                    ? 'Hay texto sin guardar y cambios hechos en memoria. Al continuar se sustituyen por el nuevo escenario.'
+                    : 'Hay cambios hechos en memoria. Al continuar se sustituyen por el nuevo escenario.',
+                  discardLabel: 'Sustituir escenario',
+                  keepLabel: 'Cancelar',
+                }
+              : {})}
+            onKeep={() => setPending(null)}
+            onDiscard={() => {
+              const { fn } = pending
+              setPending(null)
+              fn()
+            }}
+          />
+        )}
+      </div>
+    </Sales.Provider>
+  )
+}

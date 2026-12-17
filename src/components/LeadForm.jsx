@@ -107,7 +107,7 @@ export default function LeadForm({ initialPhone = '', lookup, onSave, onOpenLead
       return
     }
     if (matches.length && !granted) {
-      setConflictMsg('Este celular ya está registrado. Abre el expediente existente, corrige el número o confirma que es otra persona.')
+      setConflictMsg('Este celular ya está registrado. Abre el expediente existente, corrige el número en este formulario o confirma que es otra persona.')
       return
     }
     sending.current = true

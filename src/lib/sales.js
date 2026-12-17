@@ -1,3 +1,4 @@
+import { createInitialAssignmentState, validateAssignmentForSave } from './assignment.js'
 import { OWNERS } from './data.js'
 import { normalizePhone } from './phone.js'
 export const dayKey = (date = new Date()) =>
@@ -169,4 +170,52 @@ export function withTaskOwners(leads) {
       ? { ...l, tareas: l.tareas.map((t) => ({ ...t, owner: t.owner ?? l.responsable ?? '' })) }
       : l,
   )
+}
+
+/**
+ * Resolve the initial owner shown in the editor.
+ * Existing activities/deals preserve their original owner (including '' for unassigned, or inactive).
+ * New records only default to active advisors; if the contextual deal owner is inactive, return ''
+ * to force an explicit selection.
+ */
+export function resolveEditorOwner({
+  kind = 'task',
+  isExisting,
+  existingOwner = '',
+  dealOwner = '',
+  contactOwner = '',
+  profile = '',
+  activeAdvisors = [],
+}) {
+  return createInitialAssignmentState({
+    kind, isExisting: isExisting ?? Boolean(existingOwner), existingOwner,
+    contactOwner, dealOwner, profile, activeAdvisors,
+  }).selectedOwner
+}
+
+/**
+ * Validate and resolve the owner on save.
+ * Returns { ok: true, owner } or { ok: false, error }.
+ */
+export function validateAndResolveSavedOwner({
+  isExisting = false,
+  existingOwner = '',
+  submittedOwner = '',
+  activeAdvisors = [],
+}) {
+  return validateAssignmentForSave(
+    { isExisting, originalOwner: existingOwner, selectedOwner: submittedOwner },
+    { activeAdvisors },
+  )
+}
+
+/**
+ * Protect the save operation so an existing record's owner is never silently
+ * overwritten by an active fallback; reassignment must be explicit to an active advisor.
+ */
+export function resolveSavedOwner({ submittedOwner, existingOwner, activeAdvisors }) {
+  if (submittedOwner && activeAdvisors.includes(submittedOwner)) return submittedOwner
+  if (existingOwner && (!submittedOwner || submittedOwner === existingOwner)) return existingOwner
+  if (existingOwner) return existingOwner
+  return ''
 }

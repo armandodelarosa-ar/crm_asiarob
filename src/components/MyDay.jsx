@@ -93,7 +93,7 @@ function Row({ t, contact, deal, now, overdue, onOpen }) {
             WhatsApp
           </button>
         ) : (
-          <span className="text-xs text-ink2">Sin celular: agrégalo en el expediente para escribir por WhatsApp.</span>
+          <span className="text-xs text-ink2">WhatsApp no disponible porque falta el celular.</span>
         )}
       </div>
     </li>

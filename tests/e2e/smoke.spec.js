@@ -1,0 +1,46 @@
+import { test, expect } from './fixtures/crm.fixture.js'
+
+test.describe('Smoke y volumen', () => {
+  test('carga Comercial CNC y navega por los seis módulos sin errores', async ({ page }) => {
+    const nav = page.getByRole('navigation', { name: 'Navegación principal' })
+    const buttons = nav.getByRole('button')
+    const count = await buttons.count()
+    expect(count).toBeGreaterThanOrEqual(6)
+    for (let i = 0; i < count; i++) {
+      await buttons.nth(i).click()
+    }
+    await buttons.first().click()
+    await expect(page.getByText('Valeria Ríos').first()).toBeVisible()
+  })
+
+  test('cartera extensa de 10,000 contactos busca AR04', async ({ page }) => {
+    await page.getByRole('button', { name: /Demo/i }).click()
+    await page.getByText(/Cartera extensa/i).click()
+    await page.getByRole('button',{name:'Generar escenario'}).click()
+    await expect(page.getByText('10,000 contactos',{exact:true})).toBeVisible()
+    await page.getByRole('combobox',{name:'Simular perfil'}).selectOption({label:'Asesor · Carlos R.'})
+    await page.getByRole('button',{name:'Todos los contactos'}).click()
+    const clear = page.getByRole('button',{name:'Limpiar filtros'})
+    if (await clear.isVisible()) await clear.click()
+    const search = page.getByRole('searchbox').first()
+    await search.fill('AR04')
+    await expect(page.getByText('1–4 de 4 coincidencias · 10,000 contactos')).toBeVisible()
+    await page.getByRole('button',{name:/^Adriana Leyva Montes,/}).click()
+    await expect(page.getByRole('button',{name:'Programar seguimiento'})).toBeVisible()
+    await page.getByRole('button',{name:'Cerrar expediente'}).click()
+    await expect(search).toHaveValue('AR04')
+    await page.getByRole('button',{name:'Mi día',exact:true}).click()
+    const item = page.getByRole('listitem').filter({has:page.getByRole('button',{name:'Gestionar',exact:true})}).first()
+    const manage = item.getByRole('button',{name:'Gestionar',exact:true})
+    await manage.click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('combobox',{name:'Asesor'})).toHaveValue('Carlos R.')
+    await dialog.getByRole('textbox',{name:'Acción',exact:true}).fill('Visita en cartera extensa A15')
+    await dialog.getByRole('button',{name:'Guardar',exact:true}).click()
+    const overdue=dialog.getByRole('button',{name:'Guardar como vencida'})
+    if(await overdue.isVisible()) await overdue.click()
+    await expect(page.getByText('Visita en cartera extensa A15',{exact:true})).toBeVisible()
+    await page.getByRole('button',{name:'Todos los contactos'}).click()
+    await expect(search).toHaveValue('AR04')
+  })
+})

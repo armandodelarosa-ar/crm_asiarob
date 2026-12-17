@@ -5,7 +5,7 @@ import { Sales } from './components/salesContext'
 import { Editor } from './components/SalesEditor'
 import { Commercial, Header } from './components/Commercial'
 import MyDay from './components/MyDay'
-import { demoData, defaultUsers, initialConfig, dayKey, isOpen, inScope, withTaskOwners } from './lib/sales'
+import { demoData, defaultUsers, initialConfig, dayKey, isOpen, inScope, withTaskOwners, validateAndResolveSavedOwner } from './lib/sales'
 const first = demoData()
 
 import LeadsView, { EMPTY_FILTERS, NONE } from './components/LeadsView'
@@ -118,10 +118,27 @@ export default function App() {
     const item = { id: nextId('int'), ...data }
     setLeads((ls) => ls.map((l) => (l.id === id ? { ...l, interacciones: [item, ...l.interacciones] } : l)))
   }
+  const validateTask = (id, dealId, owner, task) => {
+    const contact = contacts.get(id)
+    if (!contact || (task && !contact.tareas.some((item) => item.id === task.id)))
+      return { ok: false, error: 'Verifica el contacto de esta actividad.' }
+    if (dealId && !deals.some((d) => d.id === dealId && d.lead === id))
+      return { ok: false, error: 'Selecciona una oportunidad del contacto actual.' }
+    return validateAndResolveSavedOwner({
+      isExisting: Boolean(task),
+      existingOwner: task?.owner ?? '',
+      submittedOwner: owner ?? '',
+      activeAdvisors: users.filter((u) => u.active && u.role === 'Asesor').map((u) => u.name),
+    })
+  }
+
   const addFollowup = (id, data) => {
+    const check = validateTask(id, data.deal, data.owner)
+    if (!check.ok) return check
     setModified(true)
-    const item = { id: nextId('task'), owner: contacts.get(id)?.responsable || '', ...data }
+    const item = { id: nextId('task'), ...data, owner: check.owner }
     setLeads((ls) => ls.map((l) => (l.id === id ? { ...l, tareas: [...l.tareas, item] } : l)))
+    return { ok: true, activity: item }
   }
 
   const applyScenario = (id, reuseBase = false) => {
@@ -196,12 +213,20 @@ export default function App() {
   const commit = (v) => {
     const { kind, task, deal, user } = entry
     const date = dayKey()
+    const activeAdvisors = users.filter((u) => u.active && u.role === 'Asesor').map((u) => u.name)
     if (kind === 'deal') {
+      const checkDealOwner = validateAndResolveSavedOwner({
+        isExisting: Boolean(deal),
+        existingOwner: deal?.owner ?? '',
+        submittedOwner: v.owner ?? '',
+        activeAdvisors,
+      })
+      if (!checkDealOwner.ok) return checkDealOwner
       const item = {
         id: deal?.id || nextId('deal'),
         lead: v.lead,
         title: v.title.trim(),
-        owner: v.owner,
+        owner: checkDealOwner.owner,
         amount: Number(v.amount),
         stage: v.stage,
         due: v.due || deal?.due || date,
@@ -214,10 +239,12 @@ export default function App() {
       }
     }
     if (kind === 'task') {
+      const checkTaskOwner = validateTask(v.lead, v.link, v.owner, task)
+      if (!checkTaskOwner.ok) return checkTaskOwner
       const item = {
         id: task?.id || nextId('task'),
         accion: v.action.trim(),
-        owner: v.owner,
+        owner: checkTaskOwner.owner,
         deal: v.link,
         fechaHora: v.day + 'T' + v.time,
       }

@@ -4,7 +4,7 @@ import { Icon } from './Icons'
 export const NAV = [
   { key: 'leads', label: 'Prospectos', icon: 'users' },
   { key: 'opps', label: 'Oportunidades', icon: 'target' },
-  { key: 'clients', label: 'Clientes', icon: 'building' },
+  { key: 'clients', label: 'Empresas', icon: 'building' },
 ]
 
 export function NavButton({ item, active, onClick, labelCls }) {

@@ -1,3 +1,4 @@
+import { isSalesRep } from './roles.js'
 import { classifyTasks, parseLocal } from './tasks.js'
 import { dayKey, shift, stages, isOpen, summary, total } from './sales.js'
 
@@ -41,7 +42,7 @@ export function rankIn(rows, name) {
 
 export function myDay({ leads, deals, users, name, now = new Date() }) {
   const today = dayKey(now)
-  const user = users.find((u) => u.name === name && u.role === 'Asesor') || null
+  const user = users.find((u) => u.name === name && isSalesRep(u)) || null
 
   const mine = []
   const byDeal = new Map()
@@ -81,7 +82,7 @@ export function myDay({ leads, deals, users, name, now = new Date() }) {
   const monthGoal = progress(month.sales, user ? user.goal : NaN)
 
   const peers = user
-    ? users.filter((u) => u.role === 'Asesor' && u.active && u.team === user.team)
+    ? users.filter((u) => isSalesRep(u) && u.active && u.team === user.team)
     : []
   const byOwner = new Map()
   for (const d of deals) {

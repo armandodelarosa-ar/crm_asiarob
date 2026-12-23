@@ -50,8 +50,8 @@ export const views = {
     ],
   },
   clients: {
-    title: 'Clientes',
-    action: 'Nuevo cliente',
+    title: 'Empresas',
+    action: 'Nueva empresa',
     columns: ['Empresa', 'Contacto', 'Correo', 'Responsable', 'Estatus'],
     rows: [
       ['AutoParts MX', 'Jorge Salinas', 'jorge@autoparts.mx', 'Ana P.', 'Activo'],

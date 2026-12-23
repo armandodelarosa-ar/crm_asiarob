@@ -1,0 +1,30 @@
+name: asiarob-crm
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: asiarob-crm-api:shared16
+    environment:
+      PGHOST: n8n-postgres
+      PGDATABASE: crm_asiarob
+      PGUSER: crm_runtime
+      PGPORT: "5432"
+      NODE_ENV: production
+    volumes:
+      - /opt/asiarob-crm/private/runtime:/run/secrets/runtime:ro
+    ports: ["127.0.0.1:13100:3100"]
+    networks: [database]
+    restart: unless-stopped
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+networks:
+  database:
+    external: true
+    name: ${CRM_NETWORK:?Falta la red privada de PostgreSQL}

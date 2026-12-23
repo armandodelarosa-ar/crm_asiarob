@@ -82,13 +82,13 @@ button:disabled {
   gap: 8px;
   white-space: nowrap;
 }
-.brandmark i {
-  height: 23px;
-  width: 5px;
-  background: #ed1c24;
-  transform: skew(-12deg);
-  box-shadow: 7px 0 0 #ed1c24;
-  margin-right: 8px;
+.brand-logo {
+  height: 34px;
+  width: auto;
+  display: block;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: white;
 }
 .brandmark small {
   color: #b9c7dc;

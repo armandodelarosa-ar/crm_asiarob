@@ -105,12 +105,22 @@ const stamp = () => {
 // Bitácora independiente de las interacciones: no altera la última conversación ni los conteos.
 const move = (tipo, extra) => ({ id: `mov-${++movSeq}`, fechaHora: stamp(), tipo, actor: ACTOR, ...extra })
 
-export function addCollaborator(lead, name) {
-  if (!name || lead.responsable === name || (lead.colaboradores ?? []).includes(name)) return lead
+export function shareUnits(value) {
+  if (!['string','number'].includes(typeof value) || !/^\d{1,3}(\.\d{1,2})?$/.test(String(value))) return null
+  const units = Math.round(Number(value) * 100)
+  return units <= 10000 ? units : null
+}
+
+export function addCollaborator(lead, name, percentage = null) {
+  const existing = lead.colaboradores?.includes(name)
+  if (!name || lead.responsable === name || (existing && (percentage == null || lead.porcentajes?.[name] === percentage))) return lead
   return {
     ...lead,
-    colaboradores: [...(lead.colaboradores ?? []), name],
-    gestion: [move('Compartido', { con: name, anterior: '', motivo: '' }), ...(lead.gestion ?? [])],
+    colaboradores: existing ? lead.colaboradores : [...(lead.colaboradores ?? []), name],
+    porcentajes: { ...lead.porcentajes, [name]: percentage },
+    gestion: [move(existing ? 'Porcentaje actualizado' : 'Compartido', {
+      con: name, anterior: '', motivo: percentage == null ? '' : percentage+' %',
+    }), ...(lead.gestion ?? [])],
   }
 }
 
@@ -119,6 +129,7 @@ export function removeCollaborator(lead, name) {
   return {
     ...lead,
     colaboradores: lead.colaboradores.filter((c) => c !== name),
+    porcentajes: { ...lead.porcentajes, [name]: null },
     gestion: [move('Retirado', { con: name, anterior: '', motivo: '' }), ...(lead.gestion ?? [])],
   }
 }
@@ -129,6 +140,7 @@ export function reassign(lead, name, motivo) {
     ...lead,
     responsable: name,
     colaboradores: (lead.colaboradores ?? []).filter((c) => c !== name),
+    porcentajes: { ...lead.porcentajes, [name]: null },
     gestion: [move('Reasignado', { con: name, anterior: lead.responsable || 'Sin asignar', motivo: motivo.trim() }), ...(lead.gestion ?? [])],
   }
 }

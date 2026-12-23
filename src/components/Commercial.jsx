@@ -1,3 +1,4 @@
+import { isSalesRep } from '../lib/roles.js'
 import { useState } from 'react'
 import { useCRM, roles } from './salesContext'
 import { Icon } from './Icons'
@@ -11,19 +12,19 @@ const nav = [
   ['leads', 'Contactos', 'users'],
   ['deals', 'Oportunidades', 'target'],
   ['tasks', 'Actividades', 'calendar'],
-  ['clients', 'Clientes', 'building'],
+  ['clients', 'Empresas', 'building'],
   ['mail', 'Correos masivos', 'mail'],
   ['dash', 'Dashboard', 'chart'],
 ]
 const closures = (n) => n + (n === 1 ? ' cierre' : ' cierres')
 
 export function Header({ scenario }) {
-  const { tab, go, profile, users, setProfile, guard } = useCRM()
+  const { tab, go, profile, users, setProfile, guard, remote } = useCRM()
   return (
     <header className="crm-header on-dark">
       <div className="brandmark">
-        <i />
-        Asia Robótica <small>CRM</small>
+        <img className="brand-logo" src="/LOGO_ASIAROBOTICA.png" alt="Asia Robótica" />
+        <small>CRM</small>
       </div>
       <nav aria-label="Navegación principal">
         {nav.map(([id, label, icon]) => (
@@ -35,7 +36,7 @@ export function Header({ scenario }) {
       </nav>
       <div className="profile">
         {scenario}
-        <button
+        {(!remote||remote.me.role==="Sistemas") && <button
           aria-label="Configuración de sistemas"
           title="Configuración"
           aria-current={tab === 'admin' ? 'page' : undefined}
@@ -47,8 +48,8 @@ export function Header({ scenario }) {
           }
         >
           <Icon name="settings" />
-        </button>
-        <label title="Simular un perfil">
+        </button>}
+        {remote?<span>{remote.me.name}</span>:<label title="Simular un perfil">
           <span className="portrait">{profile.slice(0, 2).toUpperCase()}</span>
           <span className="who">{profile}</span>
           <Icon name="chevron" />
@@ -77,14 +78,14 @@ export function Header({ scenario }) {
               <option key={r}>{r}</option>
             ))}
             {users
-              .filter((u) => u.active && u.role === 'Asesor')
+              .filter((u) => u.active && isSalesRep(u))
               .map((u) => (
                 <option key={u.id} value={u.name}>
-                  Asesor · {u.name}
+                  {u.role} · {u.name}
                 </option>
               ))}
           </select>
-        </label>
+        </label>}
       </div>
     </header>
   )
@@ -200,7 +201,7 @@ export function Pulse({ leads }) {
 }
 export function Commercial() {
   const { tab } = useCRM()
-  const Screen = { deals: Deals, tasks: Calendar, clients: Clients, dash: Dashboard, mail: Mail, admin: Admin }[
+  const Screen = { deals: Deals, tasks: Calendar, clients: Companies, dash: Dashboard, mail: Mail, admin: Admin }[
     tab
   ]
   return (
@@ -218,8 +219,8 @@ function Scope() {
       onChange={setGroup}
       items={[
         'Toda la fuerza comercial',
-        ...new Set(users.filter((u) => u.role === 'Asesor').map((u) => 'Zona · ' + u.team)),
-        ...users.filter((u) => u.role === 'Asesor').map((u) => u.name),
+        ...new Set(users.filter((u) => isSalesRep(u)).map((u) => 'Zona · ' + u.team)),
+        ...users.filter((u) => isSalesRep(u)).map((u) => u.name),
         'Sin asignar',
       ]}
     />
@@ -415,67 +416,124 @@ function Calendar() {
     </>
   )
 }
-function Clients() {
-  const { leads, deals, scope, show } = useCRM()
-  const [query, set] = useState('')
-  const rows = leads.filter(
-    (l) =>
-      scope(l.responsable) &&
-      matchesQuery(l, norm(query), queryDigits(query)) &&
-      deals.some((d) => d.lead === l.id && d.stage === 'Ganada'),
-  )
+function Companies() {
+  const { leads, deals, scope, show, remote, group, assignDemoCompany } = useCRM()
+  const [query, search] = useState('')
+  const [selected, select] = useState(null)
+  const [editing, edit] = useState(null)
+  const [notice, notify] = useState('')
+  const visible = leads.filter(l => scope(l.responsable))
+  const catalog = remote?.companies ?? [...new Set(leads.map(l => l.empresa).filter(Boolean))].map(name => ({id:name,name}))
+  const groups = new Map(catalog.map(c => [c.id, {...c, members:[]}]))
+  const unassigned = {id:'',name:'Sin empresa',members:[]}
+  for (const l of visible) (groups.get(remote ? l.companyId : l.empresa) ?? unassigned).members.push(l)
+  const rows = [...groups.values(),unassigned].filter(c =>
+    (c.members.length || (c.id && group === 'Toda la fuerza comercial') || c.id === selected && c.id) &&
+    (norm(c.name).includes(norm(query)) || c.members.some(l => matchesQuery(l,norm(query),queryDigits(query)))))
+  const current = rows.find(c => c.id === selected) ?? rows[0]
+  const canWrite = remote?.me.role !== 'Mercadotecnia'
+  const canRename = remote && ['Sistemas','Gerencia'].includes(remote.me.role)
+  const wins = new Map()
+  for (const d of deals.filter(d => d.stage === 'Ganada')) {
+    if (!wins.has(d.lead)) wins.set(d.lead,[])
+    wins.get(d.lead).push(d)
+  }
+  async function saveCompany(e) {
+    e.preventDefault()
+    const name = new FormData(e.currentTarget).get('name').trim()
+    if (!name) return notify('Escribe el nombre de la empresa.')
+    const result = await remote.save(editing.id ? 'companies/'+editing.id : 'companies',{name},editing.id ? 'PATCH' : 'POST')
+    if (result) {
+      search('')
+      select(result.id)
+      edit(null)
+      notify(editing.id ? 'Nombre actualizado.' : 'Empresa creada. Ya puedes asignar contactos.')
+    }
+  }
+  async function assign(l, company) {
+    if (!l || (l.empresa && !window.confirm(company
+      ? '¿Mover a '+l.nombre+' de '+l.empresa+' a '+company.name+'?'
+      : '¿Desvincular a '+l.nombre+' de '+l.empresa+'? El contacto se conservará.'))) return
+    if (remote) {
+      if (!await remote.save('leads/'+l.id,{companyId:company?.id ?? null},'PATCH')) return
+    } else assignDemoCompany(l.id,company?.name ?? '')
+    search('')
+    select(company?.id ?? '')
+    notify(company ? l.nombre+' se asignó a '+company.name+'.' : 'Contacto desvinculado.')
+  }
   return (
     <>
-      <Title
-        title="Clientes"
-        subtitle="Contactos con al menos un cierre ganado. La custodia sigue al responsable del contacto."
-      >
+      <Title title="Empresas" subtitle="Consulta los contactos y las compras de cada empresa.">
         <Scope />
-        <input
-          aria-label="Buscar cliente"
-          placeholder="Nombre o celular"
-          className="control"
-          value={query}
-          onChange={(e) => set(e.target.value)}
-        />
+        <input type="search" aria-label="Buscar empresa o contacto" placeholder="Empresa, contacto o celular" className="control"
+          value={query} onChange={e => search(e.target.value)} />
+        {remote && canWrite && <Btn primary onClick={() => {edit({name:''}); notify('')}}>Nueva empresa</Btn>}
       </Title>
-      <div className="client-cards">
-        {rows.map((l) => {
-          const wins = deals
-            .filter((d) => d.lead === l.id && d.stage === 'Ganada')
-            .sort((a, b) => b.closed.localeCompare(a.closed))
-          return (
-            <article key={l.id} className="surface">
-              <ContactLink id={l.id} />
-              <small>
-                {l.celular} · {l.responsable || 'Sin asignar'}
-              </small>
-              <h3>
-                {money(total(wins))} · {wins.length} {wins.length === 1 ? 'compra' : 'compras'}
-              </h3>
-              {wins.map((d) => (
-                <small key={d.id}>
-                  {d.title} · {shortDate(d.closed)}
-                </small>
-              ))}
-              <div className="actions">
-                <Btn primary onClick={() => show('deal', { lead: l.id })}>
-                  Recompra
-                </Btn>
-                <Btn onClick={() => show('task', { lead: l.id })}>Agendar</Btn>
+      {editing && <form key={editing.id ?? 'new'} className="surface mb-4" onSubmit={saveCompany}>
+        <label className="form-field">Nombre de la empresa
+          <input autoFocus required name="name" defaultValue={editing.name} />
+        </label>
+        <div className="actions">
+          <Btn primary type="submit" disabled={remote.busy}>{editing.id ? 'Guardar nombre' : 'Crear empresa'}</Btn>
+          <Btn onClick={() => edit(null)}>Cancelar</Btn>
+        </div>
+      </form>}
+      {notice && <p role="status" className="mb-3 text-sm text-ink2">{notice}</p>}
+      {current ? <div className="grid items-start gap-4 lg:grid-cols-[minmax(230px,1fr)_2fr]">
+        <div className="surface max-h-[45vh] overflow-y-auto lg:max-h-[70vh]">
+          {rows.map(c => <button key={c.id} type="button" aria-pressed={current.id===c.id}
+            className="flex items-center justify-between gap-3 rounded-lg p-3 text-left hover:bg-steel aria-pressed:bg-navy aria-pressed:text-white"
+            onClick={() => {select(c.id); notify('')}}>
+            <span className="font-semibold [overflow-wrap:anywhere]">{c.name}</span>
+            <span className="text-sm tabular-nums">{c.members.length}</span>
+          </button>)}
+        </div>
+        <section className="surface min-w-0 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><h2>{current.name}</h2><small>{current.members.length} {current.members.length===1?'contacto':'contactos'}</small></div>
+            {canRename && current.id && <Btn onClick={() => edit(current)}>Editar nombre</Btn>}
+          </div>
+          {canWrite && current.id && <form className="flex flex-wrap gap-2" key={current.id} onSubmit={e => {
+            e.preventDefault()
+            assign(visible.find(l => l.id===e.currentTarget.elements.contact.value),current)
+          }}>
+            <select className="control min-w-0 max-w-full flex-1" required name="contact" aria-label="Contacto para asignar" defaultValue="">
+              <option value="">Selecciona un contacto</option>
+              {visible.filter(l => !current.members.includes(l)).map(l =>
+                <option key={l.id} value={l.id}>{l.nombre} · {l.celular} · {l.empresa || 'Sin empresa'}</option>)}
+            </select>
+            <Btn primary type="submit" disabled={remote?.busy}>Asignar contacto</Btn>
+          </form>}
+          {!current.members.length && <p>Aún no hay contactos en esta selección.</p>}
+          {current.members.map(l => {
+            const purchases = wins.get(l.id) ?? []
+            return <article key={l.id} className="grid gap-2 border-t border-line py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ContactLink id={l.id} />
+                <small>{l.estatus} · {l.responsable || 'Sin asignar'}</small>
               </div>
+              <p className="text-sm">{[l.celular,l.email].filter(Boolean).join(' · ')}</p>
+              {!!purchases.length && <details>
+                <summary className="cursor-pointer text-sm font-semibold">{money(total(purchases))} · {purchases.length===1?'1 compra':purchases.length+' compras'}</summary>
+                {purchases.map(d => <p key={d.id}>{d.title} · {shortDate(d.closed)}</p>)}
+              </details>}
+              {canWrite && <div className="actions">
+                <Btn onClick={() => show('deal',{lead:l.id})}>{purchases.length?'Recompra':'Oportunidad'}</Btn>
+                <Btn onClick={() => show('task',{lead:l.id})}>Agendar</Btn>
+                <Btn onClick={() => show('contact',{lead:l.id})}>Editar contacto</Btn>
+                {current.id && <button type="button" className="text-action" onClick={() => assign(l,null)}>Desvincular</button>}
+              </div>}
             </article>
-          )
-        })}
-      </div>
-      {!rows.length && <p>Sin clientes para esta selección.</p>}
+          })}
+        </section>
+      </div> : <p>No hay empresas ni contactos para esta selección.</p>}
     </>
   )
 }
 function Dashboard() {
   const { deals, users, scope, today, show, profile, go, dashStart } = useCRM()
   const [period, set] = useState(dashStart)
-  const reps = users.filter((u) => u.role === 'Asesor' && scope(u.name))
+  const reps = users.filter((u) => isSalesRep(u) && scope(u.name))
   const rows = deals.filter((d) => scope(d.owner))
   const { sales, won } = summary(rows, period, today)
   const goalKey = period === 'Semana' ? 'week' : 'goal'
@@ -503,7 +561,7 @@ function Dashboard() {
         }
       >
         <Scope />
-        {profile === 'Gerencia' && <Btn onClick={() => show('goals')}>Editar metas</Btn>}
+        {['Gerencia','Sistemas'].includes(profile) && <Btn onClick={() => show('goals')}>Editar metas</Btn>}
       </Title>
       <div className="kpis">
         {['Hoy', 'Semana', 'Mes'].map((label) => {
@@ -673,7 +731,7 @@ function Admin() {
     <>
       <Title
         title="Configuración"
-        subtitle="Sistemas · Cambios locales de demostración, sin acceso a cuentas reales"
+        subtitle="Sistemas · Usuarios y configuración"
       >
         <Btn primary onClick={() => show('user')}>
           + Alta de usuario
@@ -690,6 +748,11 @@ function Admin() {
                   {u.role} · {u.team} · {u.active ? 'Activo' : 'Baja'}{' '}
                   {u.reset ? '· Restablecimiento simulado' : ''}
                 </small>
+                {u.role === 'Asesor' && <small>Coordinador · {users.find(c => c.id === u.coordinatorId)?.name ?? 'Sin asignar'}</small>}
+                {u.role === 'Coordinación' && (
+                  <small>Asesores a cargo · {users.filter(a => a.coordinatorId === u.id)
+                    .map(a => a.active ? a.name : a.name + ' (baja)').join(', ') || 'Ninguno'}</small>
+                )}
               </div>
               <Btn onClick={() => show('user', { user: u })}>Administrar</Btn>
             </div>

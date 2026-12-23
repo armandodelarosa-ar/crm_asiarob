@@ -1,3 +1,4 @@
+import { isSalesRep } from '../lib/roles.js'
 import { Pulse } from './Commercial'
 import { ViewToggle } from './MyDay'
 import {Sales} from './salesContext'
@@ -12,7 +13,7 @@ import { STATUSES } from '../lib/data'
 import { focusEditingContext, isVisible } from '../lib/focus'
 import { classifyTasks, FOLLOW_VIEWS, followSortKey, matchesFollowView } from '../lib/tasks'
 import { formatDateTime, norm } from '../lib/text'
-import { matchesQuery, queryDigits } from '../lib/person'
+import { matchesQuery, queryDigits, shareUnits } from '../lib/person'
 import { normalizePhone } from '../lib/phone'
 import { btnPrimary, btnSecondary, inputCls, labelCls, linkBtn } from '../lib/ui'
 
@@ -61,6 +62,30 @@ function useNow(leads) {
   }, [])
   useEffect(() => setNow(new Date()), [leads])
   return now
+}
+
+function SharedDetails({ lead }) {
+  const shares = lead.colaboradores.map(name => ({ name, units: shareUnits(lead.porcentajes?.[name]) }))
+  const total = shares.reduce((sum, item) => sum + (item.units ?? 0), 0)
+  const complete = shares.every(item => item.units !== null) && total <= 10000
+  return (
+    <>
+      <h2 id="shared-title" className="text-lg font-semibold">Compartidos</h2>
+      <p className="mt-1 text-sm text-ink2">{lead.nombre}</p>
+      <dl className="my-5 divide-y divide-line text-sm">
+        <div className="flex items-center justify-between gap-4 rounded-lg bg-steel p-3">
+          <dt><span className="block text-xs text-ink2">Responsable</span>{lead.responsable || 'Sin asignar'}</dt>
+          <dd className="shrink-0 font-semibold">{complete ? (10000 - total) / 100 + ' %' : 'Por definir'}</dd>
+        </div>
+        {shares.map(({ name, units }) => (
+          <div key={name} className="flex justify-between gap-4 p-3">
+            <dt>{name}</dt>
+            <dd className="shrink-0 font-semibold tabular-nums">{units === null ? 'Sin definir' : units / 100 + ' %'}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  )
 }
 
 const unique = (leads, key) => [...new Set(leads.map((l) => l[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'))
@@ -120,9 +145,11 @@ function SortTh({ label, k, sort, onSort, className = '' }) {
 
 export default function LeadsView({ initialId, onReturnDay, leads, filters, setFilters, listState, setListState, scrollRef, guard, onDirtyChange, onCreate, lookup, onUpdateLead, onAddInteraction, onAddFollowup }) {
   const [panel, setPanel] =   useState(initialId==='new'?{mode:'new',phone:''}:initialId?{mode:'detail',id:initialId}:null)
-    const {deals,users,scope,group,show,advisor}=useContext(Sales)
+    const {deals,users,scope,group,show,advisor,remote}=useContext(Sales)
   const customers=useMemo(()=>new Set(deals.filter(d=>d.stage==='Ganada').map(d=>d.lead)),[deals])
   const [notice, setNotice] = useState(null)
+  const sharedDialog = useRef(null)
+  const [sharedLead, setSharedLead] = useState(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const openerRef = useRef(null)
   const newBtnRef = useRef(null)
@@ -139,8 +166,8 @@ export default function LeadsView({ initialId, onReturnDay, leads, filters, setF
     if (id) listRef.current?.querySelector(`[data-lead-open="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
   }, [scrollRef])
 
-  const statusOptions = useMemo(() => STATUSES.filter((s) => leads.some((l) => l.estatus === s)), [leads])
-  const ownerOptions = useMemo(() => [...new Set([...users.filter(u=>u.role==='Asesor').map(u=>'Zona · '+u.team),...unique(leads,'responsable'),...users.filter(u=>u.role==='Asesor').map(u=>u.name)])], [leads,users])
+  const statusOptions = useMemo(() => (remote?.catalogs.statuses??STATUSES).filter((s) => leads.some((l) => l.estatus === s)), [leads])
+  const ownerOptions = useMemo(() => [...new Set([...users.filter(u=>isSalesRep(u)).map(u=>'Zona · '+u.team),...unique(leads,'responsable'),...users.filter(u=>isSalesRep(u)).map(u=>u.name)])], [leads,users])
   const originOptions = useMemo(() => unique(leads, 'origen'), [leads])
   const hasNoOrigin = leads.some((l) => !l.origen)
 
@@ -326,8 +353,8 @@ export default function LeadsView({ initialId, onReturnDay, leads, filters, setF
     requestAnimationFrame(() => document.getElementById('panel-title')?.focus())
   }
 
-  const handleCreate = (data) => {
-    const res = onCreate(data)
+  const handleCreate = async (data) => {
+    const res = await onCreate(data)
     if (!res.ok) return res
     const lead = res.lead
     setNotice({ id: lead.id, text: `Contacto «${lead.nombre}» guardado.` })
@@ -435,6 +462,16 @@ export default function LeadsView({ initialId, onReturnDay, leads, filters, setF
                                                     <div className="text-ink2">{l.celular || <span className="text-xs">Sin celular</span>}</div>
                                                     <div className="text-xs text-ink2">{l.interes==='Otro'?l.interesOtro:l.interes}</div>
                           <div className="text-xs text-ink2 @4xl:hidden">{[l.responsable || 'Sin asignar', l.origen || 'Sin especificar'].join(' · ')}</div>
+                          {!!l.colaboradores?.length && (
+                            <button type="button" aria-haspopup="dialog" className={`${linkBtn} mt-1 inline-flex items-center gap-2 py-1 text-xs`}
+                              onClick={() => {
+                                setSharedLead(l)
+                                sharedDialog.current.showModal()
+                              }}>
+                              Ver compartidos
+                              <span aria-hidden="true" className="rounded-full bg-steel px-2">{l.colaboradores.length}</span>
+                            </button>
+                          )}
                           <div className="mt-0.5 text-xs text-ink2 @2xl:hidden"><FollowupSummary info={info} compact /></div>
                         </td>
                         <td className="hidden px-4 py-2.5 align-top @4xl:table-cell">{l.responsable || <span className="text-ink2">Sin asignar</span>}</td>
@@ -485,6 +522,14 @@ export default function LeadsView({ initialId, onReturnDay, leads, filters, setF
           )}
         </section>
       </div>
+
+      <dialog ref={sharedDialog} aria-labelledby="shared-title" onClose={() => setSharedLead(null)}
+        className="m-auto max-h-[85dvh] w-[min(26rem,92vw)] overflow-y-auto rounded-2xl bg-white p-6 text-ink shadow-xl backdrop:bg-black/40 [overflow-wrap:anywhere]">
+        {sharedLead && <SharedDetails lead={sharedLead} />}
+        <form method="dialog" className="flex justify-end">
+          <button className={btnSecondary}>Cerrar</button>
+        </form>
+      </dialog>
 
       {panel && (
         <Panel key={panel.mode === 'new' ? 'new' : panel.id} labelledBy="panel-title" mobile={mobile} onRequestClose={closePanel}>

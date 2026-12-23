@@ -1,3 +1,4 @@
+import { isSalesRep } from '../lib/roles.js'
 import {isOpen} from '../lib/sales'
 import {ContactSales} from './Commercial'
 import {Sales} from './salesContext'
@@ -8,7 +9,7 @@ import { Icon } from './Icons'
 import { Field, invalidProps, useFormErrors } from './LeadForm'
 import { PanelHeader } from './Panel'
 import { INTERACTION_TYPES } from '../lib/data'
-import { CHANNELS, INTERESTS, addCollaborator, interestLabel, reassign, removeCollaborator } from '../lib/person'
+import { CHANNELS, INTERESTS, addCollaborator, shareUnits, interestLabel, reassign, removeCollaborator } from '../lib/person'
 import { MONTHS, describeDateTime, validateDateTime } from '../lib/datetime'
 import { focusEditingContext } from '../lib/focus'
 import { classifyTasks, parseLocal } from '../lib/tasks'
@@ -65,7 +66,8 @@ function DealNote({id}) {
   return deal?<p className="text-xs text-ink2">{deal.title} · {deal.stage}</p>:null
 }
 function InteractionForm({ lead,onSave, onCancel, onDirtyChange }) {
-  const [initial] = useState(() => ({ deal:'', tipo: INTERACTION_TYPES[0], nota: '', fecha: todayISO(), canal: '', interes: '', interesOtro: '' }))
+  const types=useContext(Sales).remote?.catalogs.interactionTypes??INTERACTION_TYPES
+  const [initial] = useState(() => ({ deal:'', tipo: types[0], nota: '', fecha: todayISO(), canal: '', interes: '', interesOtro: '' }))
   const [v, setV] = useDraft(initial, onDirtyChange)
   const [errors, setErrors, clear] = useFormErrors()
   const refs = { fecha: useRef(null), nota: useRef(null) }
@@ -99,7 +101,7 @@ function InteractionForm({ lead,onSave, onCancel, onDirtyChange }) {
       <div className="grid grid-cols-2 gap-3">
         <Field id="int-tipo" label="Tipo">
           <select id="int-tipo" value={v.tipo} onChange={set('tipo')} className={inputCls}>
-            {INTERACTION_TYPES.map((t) => <option key={t}>{t}</option>)}
+            {types.map((t) => <option key={t}>{t}</option>)}
           </select>
         </Field>
         <Field id="int-fecha" label="Fecha" required error={errors.fecha}>
@@ -272,33 +274,71 @@ function Interaction({ item, clamp }) {
   )
 }
 
-const EMPTY_MG = { share: '', target: '', motivo: '', confirm: false }
+const EMPTY_MG = { share: [], percentages: {}, target: '', motivo: '', confirm: false }
 
 function Manage({ lead, onUpdateLead, mg, setMg }) {
   const { share, target, motivo, confirm } = mg
-  const setShare = (v) => setMg((m) => ({ ...m, share: v }))
   const setTarget = (v) => setMg((m) => ({ ...m, target: v }))
   const setMotivo = (v) => setMg((m) => ({ ...m, motivo: v }))
   const setConfirm = (v) => setMg((m) => ({ ...m, confirm: v }))
   const [status, setStatus] = useState('')
   const collab = lead.colaboradores ?? []
-  const directory=useContext(Sales).users.filter(u=>u.active&&u.role==='Asesor').map(u=>u.name)
-  const shareOptions = directory.filter((o) => o !== lead.responsable && !collab.includes(o))
-  const reassignOptions = directory.filter((o) => o !== lead.responsable)
+  const { remote, users } = useContext(Sales)
+  const persistent = !!remote
+  const editable = !remote || ['Sistemas','Coordinación','Gerencia'].includes(remote.me.role)
+    || (remote.me.role==='Asesor' && remote.me.name===lead.responsable)
+  const directory = users.filter(u=>u.active && isSalesRep(u)).map(u=>u.name)
+  const reassignOptions = directory.filter(name => name !== lead.responsable)
+  const shareOptions = reassignOptions.filter(name => !collab.includes(name))
+  const selected = shareOptions.filter(name => share.includes(name))
+  const people = [...collab,...selected]
+  const saved = name => collab.includes(name) ? lead.porcentajes?.[name] ?? '' : ''
+  const value = name => Object.hasOwn(mg.percentages,name) ? mg.percentages[name] : saved(name)
+  const changed = [...selected,...collab.filter(name => Object.hasOwn(mg.percentages,name))]
+  const invalid = changed.some(name => shareUnits(value(name)) === null)
+  const total = people.reduce((sum,name)=>sum+(shareUnits(value(name))??0),0)
+  const pending = people.some(name => shareUnits(value(name))===null)
   const log = lead.gestion ?? []
-  const doShare = () => {
-    if (!share) return
-    onUpdateLead(lead.id, (l) => addCollaborator(l, share))
-    setStatus(`Expediente compartido con ${share}; el responsable sigue siendo ${lead.responsable || 'Sin asignar'}.`)
-    setShare('')
+  const reset = () => setMg(m => ({ ...m, share: [], percentages: {} }))
+  const toggleShare = name => setMg(m => {
+    const percentages = { ...m.percentages }
+    delete percentages[name]
+    return { ...m, percentages, share: m.share.includes(name) ? m.share.filter(x => x !== name) : [...m.share, name] }
+  })
+  const percentageInput = name => (
+    <label className="flex items-center gap-1">
+      <input type="number" min="0" max="100" step="0.01" inputMode="decimal"
+        aria-label={'Porcentaje de '+name} placeholder="—" value={value(name)}
+        disabled={!editable || !directory.includes(name) || remote?.busy}
+        className="w-24 rounded-lg border border-line px-2 py-2 text-right tabular-nums"
+        onChange={e=>{
+          const next=e.target.value
+          setStatus('')
+          setMg(m=>{
+            const percentages={...m.percentages,[name]:next}
+            if(next===String(saved(name))) delete percentages[name]
+            return {...m,percentages}
+          })
+        }} />
+      %
+    </label>
+  )
+  const doShare = async () => {
+    if (!editable || !changed.length || invalid || total>10000 || remote?.busy) return
+    const porcentajes = Object.fromEntries(changed.map(name=>[name,shareUnits(value(name))/100]))
+    const result = await onUpdateLead(lead.id, l => changed.reduce((current,name)=>addCollaborator(current,name,porcentajes[name]),l),
+      { tipo: 'Compartido', con: changed, porcentajes })
+    if (!result && persistent) return
+    setStatus('Porcentajes guardados.')
+    reset()
   }
-  const doReassign = () => {
+  const doReassign = async () => {
     if (!target || !motivo.trim()) return
     if (!confirm) {
       setConfirm(true)
       return
     }
-    onUpdateLead(lead.id, (l) => reassign(l, target, motivo))
+    if(!await onUpdateLead(lead.id, (l) => reassign(l, target, motivo)) && persistent) return
     setStatus(`Responsable cambiado a ${target}. Las tareas pendientes no se transfieren.`)
     setTarget('')
     setMotivo('')
@@ -309,31 +349,51 @@ function Manage({ lead, onUpdateLead, mg, setMg }) {
       <div>
         <p className="font-medium">Colaboradores</p>
         {collab.length ? (
-          <ul className="mt-1 flex flex-wrap gap-2">
-            {collab.map((c) => (
-              <li key={c} className="inline-flex items-center gap-1 rounded-full bg-steel py-0.5 pl-3 pr-1">
-                {c}
-                <button type="button" onClick={() => { onUpdateLead(lead.id, (l) => removeCollaborator(l, c)); setStatus(`${c} ya no colabora en este expediente.`) }} aria-label={`Retirar a ${c}`} className="min-h-[32px] rounded-full px-2 text-xs font-semibold text-dyn hover:underline">Retirar</button>
+          <ul className="mt-1 divide-y divide-line">
+            {collab.map(c=>(
+              <li key={c} className="flex flex-wrap items-center gap-2 py-2">
+                <span className="flex-1 break-words">{c}</span>
+                {percentageInput(c)}
+                {editable && <button type="button" disabled={remote?.busy || !!changed.length}
+                  onClick={async () => {
+                    if(!await onUpdateLead(lead.id, l => removeCollaborator(l, c)) && persistent) return
+                    setStatus(c+' ya no colabora en este expediente.')
+                  }} aria-label={'Retirar a '+c} className="min-h-[32px] px-2 text-xs font-semibold text-dyn hover:underline disabled:opacity-50">Retirar</button>}
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="text-ink2">Nadie más colabora.</p>
-        )}
-        {shareOptions.length > 0 && (
-          <div className="mt-2 flex items-end gap-2">
-            <div className="min-w-0 flex-1">
-              <label htmlFor="share-with" className={labelCls}>Compartir con</label>
-              <select id="share-with" value={share} onChange={(e) => setShare(e.target.value)} className={inputCls}>
-                <option value="">Elegir persona</option>
-                {shareOptions.map((o) => <option key={o}>{o}</option>)}
-              </select>
+        ) : <p className="text-ink2">Nadie más colabora.</p>}
+        {editable && shareOptions.length > 0 && (
+          <fieldset className="mt-3 space-y-2" disabled={remote?.busy}>
+            <legend className={labelCls}>Compartir con</legend>
+            <div className="max-h-48 overflow-y-auto rounded-lg border border-line px-3">
+              {shareOptions.map(name => (
+                <div key={name} className="flex items-center gap-2 py-1">
+                  <label className="flex min-h-10 flex-1 cursor-pointer items-center gap-2">
+                    <input type="checkbox" checked={share.includes(name)} onChange={() => toggleShare(name)} />
+                    {name}
+                  </label>
+                  {share.includes(name) && percentageInput(name)}
+                </div>
+              ))}
             </div>
-            <button type="button" onClick={doShare} disabled={!share} className={`${btnSecondary} disabled:opacity-50`}>Compartir</button>
-          </div>
+          </fieldset>
         )}
+        {people.length>0 && <div aria-live="polite" className="mt-3 rounded-lg bg-steel p-3">
+          <p>Compartido: {total/100} %</p>
+          {total>10000 ? <p role="alert" className="text-danger">El reparto supera el 100 %.</p>
+            : invalid ? <p>Indica de 0 a 100 % por persona, con hasta dos decimales.</p>
+            : pending ? <p>Hay porcentajes sin definir.</p>
+            : <p>{lead.responsable || 'Sin asignar'}: {(10000-total)/100} %</p>}
+        </div>}
+        {editable && changed.length>0 && <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" onClick={doShare} disabled={invalid || total>10000 || remote?.busy} className={btnSecondary+' disabled:opacity-50'}>
+            {selected.length ? 'Compartir ('+selected.length+')' : 'Guardar porcentajes'}
+          </button>
+          <button type="button" disabled={remote?.busy} onClick={reset} className={linkBtn}>Cancelar</button>
+        </div>}
       </div>
-      <div className="space-y-2 border-t border-line pt-3">
+      {editable && <fieldset disabled={!!changed.length || remote?.busy} className="space-y-2 border-t border-line pt-3">
         <p className="font-medium">Reasignar responsable</p>
         <label htmlFor="reassign-to" className={labelCls}>Nuevo responsable</label>
         <select id="reassign-to" value={target} onChange={(e) => { setTarget(e.target.value); setConfirm(false) }} className={inputCls}>
@@ -347,7 +407,7 @@ function Manage({ lead, onUpdateLead, mg, setMg }) {
           <button type="button" onClick={doReassign} disabled={!target || !motivo.trim()} className={`${confirm ? btnPrimary : btnSecondary} disabled:opacity-50`}>{confirm ? 'Confirmar reasignación' : 'Reasignar'}</button>
           {confirm && <button type="button" onClick={() => setConfirm(false)} className={btnSecondary}>Cancelar</button>}
         </div>
-      </div>
+      </fieldset>}
       <p role="status" className={status ? 'font-medium text-[#1B573A]' : 'sr-only'}>{status}</p>
       {log.length > 0 && (
         <div className="border-t border-line pt-3">
@@ -356,6 +416,7 @@ function Manage({ lead, onUpdateLead, mg, setMg }) {
             {log.map((g) => (
               <li key={g.id} className="break-words">
                 {formatDateTime(g.fechaHora)} · {g.tipo} · {g.con}
+                {['Compartido','Porcentaje actualizado'].includes(g.tipo) && g.motivo ? ' · '+g.motivo : ''}
                 {g.tipo === 'Reasignado' ? ` (antes ${g.anterior}) · Motivo: ${g.motivo}` : ''}
                 <span className="block text-xs">Movimiento {g.id} · Registrado por {g.actor}</span>
               </li>
@@ -368,10 +429,11 @@ function Manage({ lead, onUpdateLead, mg, setMg }) {
 }
 
 export default function LeadDetail({ lead, intent, onUpdateLead, now, notice, excluded, offPage, onRemoveCriterion, onClose, onDirtyChange, onAddInteraction, onAddFollowup, guard }) {
+  const persistent=!!useContext(Sales).remote
   const [form, setForm] = useState(intent === 'int' ? 'int' : null)
   const [formDirty, setDirty] = useState(false)
   const [mg, setMg] = useState(EMPTY_MG)
-  const mgDirty = Boolean(mg.share || mg.target || mg.motivo)
+  const mgDirty = Boolean(mg.share.length || Object.keys(mg.percentages).length || mg.target || mg.motivo)
   const dirty = formDirty || mgDirty
   const [shown, setShown] = useState(HISTORY_STEP)
   const [message, setMessage] = useState({ text: '', next: false })
@@ -470,8 +532,8 @@ export default function LeadDetail({ lead, intent, onUpdateLead, now, notice, ex
           <InteractionForm lead={lead}
             onDirtyChange={setDirty}
             onCancel={() => guard(() => closeForm(btnI), formDirty)}
-            onSave={(data) => {
-              onAddInteraction(lead.id, data)
+            onSave={async (data) => {
+              if(await onAddInteraction(lead.id, data) === undefined && persistent) return
               setMessage({ text: 'Interacción registrada.', next: true })
               closeForm(btnI)
             }}
@@ -481,8 +543,8 @@ export default function LeadDetail({ lead, intent, onUpdateLead, now, notice, ex
           <FollowupForm lead={lead}
             onDirtyChange={setDirty}
             onCancel={() => guard(() => closeForm(btnF), formDirty)}
-            onSave={(data) => {
-              onAddFollowup(lead.id, data)
+            onSave={async (data) => {
+              if(await onAddFollowup(lead.id, data) === undefined && persistent) return
               setMessage({ text: parseLocal(data.fechaHora) < new Date() ? 'Seguimiento registrado como vencido.' : 'Seguimiento programado.', next: false })
               closeForm(btnF)
             }}

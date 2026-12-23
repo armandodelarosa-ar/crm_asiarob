@@ -1,3 +1,4 @@
+import { isSalesRep } from '../lib/roles.js'
 import {Sales} from './salesContext'
 import {useContext} from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -57,9 +58,12 @@ function followText(m) {
 }
 
 export default function LeadForm({ initialPhone = '', lookup, onSave, onOpenLead, onCancel, onClose, onDirtyChange }) {
-  const {users,config,profile,deals}=useContext(Sales)
-  const directory=users.filter(u=>u.active&&u.role==='Asesor').map(u=>u.name)
-  const baseline = { ...INITIAL, celular: initialPhone, responsable:directory.includes(profile)?profile:'',custom:'' }
+  const {users,config,profile,deals,remote}=useContext(Sales)
+  const directory=users.filter(u=>u.active&&isSalesRep(u)).map(u=>u.name)
+  const selfAssigned = remote
+    ? isSalesRep(remote.me)
+    : directory.includes(profile) || profile === 'Coordinación'
+  const baseline = { ...INITIAL, celular: initialPhone, responsable: selfAssigned ? (remote?.me.name ?? profile) : '', custom: '' }
   const [values, setValues] = useState(baseline)
   const [more,setMore]=useState(false)
   const [errors, setErrors, clear] = useFormErrors()
@@ -95,7 +99,7 @@ export default function LeadForm({ initialPhone = '', lookup, onSave, onOpenLead
     setConflictMsg('')
   }
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
     if (sending.current) return
     const next = validatePerson(values)
@@ -111,7 +115,8 @@ export default function LeadForm({ initialPhone = '', lookup, onSave, onOpenLead
       return
     }
     sending.current = true
-    const result = onSave({ ...values, extra:values.custom?{label:config.extra,value:values.custom}:null, excepcion: granted ? { motivo: exception.motivo.trim(), key: phone.key, identidad: `${values.nombres.trim()} ${values.apellidos.trim()}`, con: matches.map((m) => m.id), fecha: new Date().toISOString().slice(0, 10) } : null })
+    const result = await onSave({ ...values, extra:values.custom?{label:config.extra,value:values.custom}:null, excepcion: granted ? { motivo: exception.motivo.trim(), key: phone.key, identidad: `${values.nombres.trim()} ${values.apellidos.trim()}`, con: matches.map((m) => m.id), fecha: new Date().toISOString().slice(0, 10) } : null })
+    if (!result?.ok) sending.current=false
     if (result?.conflict) {
       sending.current = false
       setException((x) => (x ? { ...x, granted: false } : x))
@@ -214,14 +219,15 @@ export default function LeadForm({ initialPhone = '', lookup, onSave, onOpenLead
         {config.showSource&&<>        <Field id="lead-origen" label="Origen">
           <select id="lead-origen" value={values.origen} onChange={set('origen')} className={inputCls}>
             <option value="">Sin especificar</option>
-            {ORIGINS.map((o) => <option key={o}>{o}</option>)}
+            {(remote?.catalogs.origins??ORIGINS).map((o) => <option key={o}>{o}</option>)}
           </select>
         </Field>
 </>}</div>
         <button type="button" aria-expanded={more} onClick={()=>setMore(!more)} className={linkBtn}>{more?'Ocultar detalles':'Más datos y asignación'} {more?'−':'+'}</button>
         <div hidden={!more} className="space-y-4">
         <Field id="lead-empresa" label="Empresa (opcional)">
-          <input id="lead-empresa" value={values.empresa} onChange={set('empresa')} autoComplete="off" className={inputCls} />
+          <input id="lead-empresa" list="lead-companies" value={values.empresa} onChange={set('empresa')} autoComplete="off" className={inputCls} />
+          <datalist id="lead-companies">{remote?.companies.map(c => <option key={c.id} value={c.name} />)}</datalist>
         </Field>
         <Field id="lead-email" label="Correo (opcional)" error={errors.email}>
           <input ref={refs.email} id="lead-email" type="text" inputMode="email" value={values.email} onChange={set('email')} autoComplete="off" className={inputCls} {...invalidProps('lead-email', errors.email)} />
@@ -232,14 +238,18 @@ export default function LeadForm({ initialPhone = '', lookup, onSave, onOpenLead
           </select>
         </Field>
         <Field id="lead-responsable" label="Responsable">
+          {selfAssigned ? (
+            <input id="lead-responsable" value={values.responsable} readOnly className={inputCls} />
+          ) : (
           <select id="lead-responsable" value={values.responsable} onChange={set('responsable')} className={inputCls}>
             <option value="">Sin asignar</option>
             {directory.map((o) => <option key={o}>{o}</option>)}
           </select>
+          )}
         </Field>
         <Field id="lead-estatus" label="Estatus">
           <select id="lead-estatus" value={values.estatus} onChange={set('estatus')} className={inputCls}>
-            {STATUSES.map((s) => <option key={s}>{s}</option>)}
+            {(remote?.catalogs.statuses??STATUSES).map((s) => <option key={s}>{s}</option>)}
           </select>
         </Field>
         {config.extra&&<Field id="extra" label={config.extra}><input id="extra" className={inputCls} value={values.custom} onChange={set('custom')}/></Field>}

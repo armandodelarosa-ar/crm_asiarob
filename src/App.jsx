@@ -1,3 +1,4 @@
+import { isSalesRep } from './lib/roles.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { parseLocal } from './lib/tasks'
 import ConfirmDialog from './components/ConfirmDialog'
@@ -6,7 +7,7 @@ import { Editor } from './components/SalesEditor'
 import { Commercial, Header } from './components/Commercial'
 import MyDay from './components/MyDay'
 import { demoData, defaultUsers, initialConfig, dayKey, isOpen, inScope, withTaskOwners } from './lib/sales'
-const first = demoData()
+import { command } from './lib/commands'
 
 import LeadsView, { EMPTY_FILTERS, NONE } from './components/LeadsView'
 
@@ -18,13 +19,14 @@ import { addToIndex, buildIndex, buildLead, exceptionValid, findByPhone } from '
 
 const INIT_LIST = { sort: null, page: 1, size: 25 }
 
-export default function App() {
+export default function App({remote}) {
+  const [first]=useState(()=>remote?{leads:[],deals:[]}:demoData())
   const [tab, setTab] = useState('leads')
-  const [leads, setLeads] = useState(() => withTaskOwners(first.leads))
+  const [demo_leads, setLeads] = useState(() => withTaskOwners(first.leads))
   const [filters, setFilters] = useState(EMPTY_FILTERS)
-  const [deals, setDeals] = useState(first.deals)
-  const [users, setUsers] = useState(defaultUsers)
-  const [profile, setProfile] = useState('Coordinación')
+  const [demo_deals, setDeals] = useState(first.deals)
+  const [demo_users, setUsers] = useState(defaultUsers)
+  const [profile, setProfile] = useState(isSalesRep(remote?.me)?remote.me.name:remote?.me.role??'Coordinación')
   const listGroup = filters.owner === NONE ? 'Sin asignar' : filters.owner || 'Toda la fuerza comercial'
   const [commGroup, setCommGroup] = useState('Toda la fuerza comercial')
   const setListGroup = (value) => {
@@ -37,8 +39,11 @@ export default function App() {
   // Contactos y las vistas comerciales conservan cada uno su propio criterio de responsable.
   const group = tab === 'leads' ? listGroup : commGroup
   const setGroup = (value) => (tab === 'leads' ? setListGroup(value) : setCommGroup(value))
-  const [config, setConfig] = useState(initialConfig)
-  const [campaigns, setCampaigns] = useState([])
+  const [demo_config, setConfig] = useState(initialConfig)
+  const [demo_campaigns, setCampaigns] = useState([])
+  const {leads,deals,users,config,campaigns}=remote??{
+    leads:demo_leads,deals:demo_deals,users:demo_users,config:demo_config,campaigns:demo_campaigns
+  }
   const [entry, setEntry] = useState(null)
   const [jump, setJump] = useState(null)
   const [today, setToday] = useState(dayKey())
@@ -63,7 +68,7 @@ export default function App() {
   const [jumpSeq, setJumpSeq] = useState(0)
   const [dashStart, setDashStart] = useState('Mes')
   const dayMemory = useRef({ key: '' })
-  const advisor = users.find((u) => u.role === 'Asesor' && u.active && u.name === profile) || null
+  const advisor = users.find((u) => isSalesRep(u) && u.active && u.name === profile) || null
   const contacts = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads])
   const scope = (name) => inScope(name, group, users)
   const mainRef = useRef(null)
@@ -99,7 +104,11 @@ export default function App() {
   }, [])
 
   // Verificación central: un celular ya existente solo se acepta con excepción documentada.
-  const createLead = (data) => {
+  const createLead = async (data) => {
+    if(remote){
+      const result=await remote.save('leads',data)
+      return result?{ok:true,lead:result.state.leads.find(l=>l.id===result.id)}:{ok:false}
+    }
     const phone = normalizePhone(data.celular)
     const found = findByPhone(indexRef.current, phone.key)
     if (found.length && !exceptionValid(data, phone.key, found)) return { conflict: found }
@@ -109,16 +118,19 @@ export default function App() {
     setModified(true)
     return { ok: true, lead }
   }
-  const updateLead = (id, fn) => {
+  const updateLead = (id, fn, operation) => {
+    if(remote) return remote.save('leads/'+id+'/management',operation ?? fn(contacts.get(id)).gestion[0])
     setModified(true)
     setLeads((ls) => ls.map((l) => (l.id === id ? fn(l) : l)))
   }
   const addInteraction = (id, data) => {
+    if(remote) return remote.save('interactions',{...data,lead:id})
     setModified(true)
     const item = { id: nextId('int'), ...data }
     setLeads((ls) => ls.map((l) => (l.id === id ? { ...l, interacciones: [item, ...l.interacciones] } : l)))
   }
   const addFollowup = (id, data) => {
+    if(remote) return remote.save('tasks',{...data,lead:id})
     setModified(true)
     const item = { id: nextId('task'), owner: contacts.get(id)?.responsable || '', ...data }
     setLeads((ls) => ls.map((l) => (l.id === id ? { ...l, tareas: [...l.tareas, item] } : l)))
@@ -167,7 +179,7 @@ export default function App() {
       setTab(key)
       setJump(id)
       if (id) setJumpSeq((v) => v + 1)
-      const advisorName = users.find((u) => u.role === 'Asesor' && u.name === force)?.name
+      const advisorName = users.find((u) => isSalesRep(u) && u.name === force)?.name
       if (key === 'leads' && id) setView('all')
       if (key === 'leads' && advisorName && force && !id) setView('day')
       if (key === 'dash') setDashStart(dest ? 'Semana' : 'Mes')
@@ -193,7 +205,11 @@ export default function App() {
   const openContact = (id) => go('leads', id)
   const openDash = () => go('dash', null, false, profile)
   const openBoard = () => go('deals', null, false, profile)
-  const commit = (v) => {
+  const commit = async (v) => {
+    if(remote){
+      if(await remote.save(...command(entry,v,users))) setEntry(null)
+      return
+    }
     const { kind, task, deal, user } = entry
     const date = dayKey()
     if (kind === 'deal') {
@@ -280,10 +296,15 @@ export default function App() {
         name: v.name.trim(),
         team: v.team.trim(),
         role: user?.role || v.role,
+        coordinatorId: v.coordinatorId || null,
         active: v.state === 'Activo',
         reset: !!v.reset || user?.reset,
       }
-      setUsers((arr) => (user ? arr.map((u) => (u.id === user.id ? row : u)) : [...arr, row]))
+      setUsers(arr => user ? arr.map(u => {
+        if (u.id === user.id) return row
+        if (!row.active && u.coordinatorId === row.id) return { ...u, coordinatorId: null }
+        return u
+      }) : [...arr, row])
       setGroup('Toda la fuerza comercial')
       if (!row.active && row.name === profile) setProfile('Sistemas')
     }
@@ -297,6 +318,7 @@ export default function App() {
   return (
     <Sales.Provider
       value={{
+        remote,
         tab,
         go,
         users,
@@ -305,6 +327,7 @@ export default function App() {
         guard,
         leads,
         contacts,
+        assignDemoCompany: (id, empresa) => updateLead(id, l => ({...l, empresa})),
         deals,
         config,
         campaigns,
@@ -324,7 +347,7 @@ export default function App() {
       }}
     >
       <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
-        <Header scenario={<ScenarioPanel scenario={scenario} modified={modified} onApply={applyScenario} />} />
+        <Header scenario={remote ? <button disabled={remote.busy} onClick={()=>guard(remote.logout)}>{remote.busy?"Guardando…":"Salir"}</button> : <ScenarioPanel scenario={scenario} modified={modified} onApply={applyScenario} />} />
         <main ref={mainRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
           {tab === 'leads' && advisor && contactsView === 'day' ? (
             <MyDay key={'day' + scenarioKey} memory={dayMemory} memKey={profile + '|' + scenarioKey} />

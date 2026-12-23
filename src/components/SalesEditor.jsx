@@ -1,3 +1,4 @@
+import { isSalesRep } from '../lib/roles.js'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { Icon } from './Icons'
 import { useCRM, roles } from './salesContext'
@@ -62,8 +63,9 @@ const titles = {
   contact: 'Datos del contacto',
 }
 export function Editor({ entry, exit, commit }) {
-  const { contacts, config, deals, users, today, leads, profile } = useCRM()
+  const { contacts, config, deals, users, today, leads, profile, remote } = useCRM()
   const { kind, deal, task, lead, user } = entry
+  const [userRole, setUserRole] = useState(user?.role ?? roles[0])
   const [id, pick] = useState(lead || '')
   const [search, filter] = useState('')
   const [dirty, edit] = useState(false),
@@ -91,7 +93,7 @@ export function Editor({ entry, exit, commit }) {
     saved.current = { el: a, start, end }
   }
   const current = contacts.get(id)
-  const names = users.filter((u) => u.active && u.role === 'Asesor').map((u) => u.name)
+  const names = users.filter((u) => u.active && isSalesRep(u)).map((u) => u.name)
   const suggested = deal?.owner || task?.owner || current?.responsable
   const owner = names.includes(suggested) ? suggested : names.includes(profile) ? profile : ''
   const shared =
@@ -157,7 +159,7 @@ export function Editor({ entry, exit, commit }) {
     )
       return fail('Completa los campos sin dejar solo espacios.')
     if (kind === 'user' && users.some((u) => u.id !== user?.id && norm(u.name) === norm(values.name.trim())))
-      return fail('Usa un nombre visible distinto para identificar al usuario en la demo.')
+      return fail('Usa un nombre visible distinto para identificar al usuario.')
     if (
       kind === 'task' &&
       outcome === 'Pendiente' &&
@@ -273,7 +275,7 @@ export function Editor({ entry, exit, commit }) {
               <Field
                 title="Etapa"
                 name="stage"
-                items={stages}
+                items={remote?.catalogs.stages??stages}
                 value={stage}
                 onChange={(e) => setStage(e.target.value)}
               />
@@ -289,7 +291,7 @@ export function Editor({ entry, exit, commit }) {
                 <p>
                   El cierre se registrará hoy.{' '}
                   {stage === 'Ganada'
-                    ? 'El contacto aparecerá en Clientes y el importe contará para la meta.'
+                    ? 'El contacto se marcará como cliente y el importe contará para la meta.'
                     : 'Las otras oportunidades seguirán sin cambios.'}
                 </p>
               )}
@@ -448,7 +450,20 @@ export function Editor({ entry, exit, commit }) {
           {kind === 'user' && (
             <>
               <Field title="Nombre visible" name="name" readOnly={!!user} required defaultValue={user?.name} />
-              <Field title="Perfil" name="role" items={roles} defaultValue={user?.role} disabled={!!user} />
+              <Field title="Perfil" name="role" items={roles} value={userRole} onChange={e => setUserRole(e.target.value)} disabled={!!user} />
+              {userRole === 'Asesor' && (
+                <Field title="Coordinador a cargo">
+                  <select name="coordinatorId" defaultValue={user?.coordinatorId ?? ''}>
+                    <option value="">Sin coordinador</option>
+                    {users.filter(u => u.active && u.role === 'Coordinación').map(u => (
+                      <option key={u.id} value={u.id}>{u.name} · {u.team}</option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {user?.role === 'Coordinación' && user.active && (
+                <small>Si das de baja al coordinador, sus asesores quedarán sin coordinador.</small>
+              )}
               <Field
                 title="Zona o equipo"
                 name="team"
@@ -463,17 +478,18 @@ export function Editor({ entry, exit, commit }) {
                 items={['Activo', 'Baja']}
                 defaultValue={user && !user.active ? 'Baja' : 'Activo'}
               />
-              {user && (
+              {remote && <label>Contraseña {user?'(opcional)':''}<input name="password" type="password" required={!user} minLength={12} maxLength={256} autoComplete="new-password"/></label>}
+              {!remote && user && (
                 <label>
                   <input type="checkbox" name="reset" /> Simular restablecimiento de contraseña
                 </label>
               )}
-              <small>La baja conserva el histórico. No se solicitan contraseñas reales.</small>
+              <small>La baja conserva el histórico. </small>
             </>
           )}
           {kind === 'goals' &&
             users
-              .filter((u) => u.role === 'Asesor' && u.active)
+              .filter((u) => isSalesRep(u) && u.active)
               .map((u) => (
                 <div key={u.id}>
                   <strong>
@@ -502,7 +518,8 @@ export function Editor({ entry, exit, commit }) {
           {kind === 'contact' && (
             <>
               <Field title="Correo" name="email" type="email" defaultValue={current.email} />
-              <Field title="Empresa (opcional)" name="empresa" defaultValue={current.empresa} />
+              <Field title="Empresa (opcional)" name="empresa" list="edit-companies" defaultValue={current.empresa} />
+              <datalist id="edit-companies">{remote?.companies.map(c => <option key={c.id} value={c.name} />)}</datalist>
               <label>
                 <input type="checkbox" name="optOut" defaultChecked={current.optOut} /> Excluir de correos
                 masivos

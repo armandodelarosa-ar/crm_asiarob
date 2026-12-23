@@ -3,3 +3,8 @@ dist
 *.log
 .env*
 /deploy/crm-produccion.tar.gz
+
+# Playwright
+playwright-report/
+test-results/
+blob-report/

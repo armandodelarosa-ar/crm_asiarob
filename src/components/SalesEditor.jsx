@@ -3,6 +3,15 @@ import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { Icon } from './Icons'
 import { useCRM, roles } from './salesContext'
 import { shift, stages, isOpen, money } from '../lib/sales'
+import {
+  createInitialAssignmentState,
+  applyContextChange,
+  applyExplicitSelection,
+  resolveAssignmentView,
+  validateAssignmentForSave,
+  NO_ACTIVE_ADVISORS_MSG,
+  INACTIVE_DEAL_OWNER_MSG,
+} from '../lib/assignment'
 import { matchesQuery, queryDigits } from '../lib/person'
 import { norm } from '../lib/text'
 import { btnPrimary, btnSecondary } from '../lib/ui'
@@ -15,9 +24,14 @@ function Field({ title, items, children, ...props }) {
       {children ||
         (items ? (
           <select {...props}>
-            {items.map((a) => (
-              <option key={a}>{a}</option>
-            ))}
+            {items.map((a) => {
+              const opt = typeof a === 'string' ? { value: a, label: a } : a
+              return (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              )
+            })}
           </select>
         ) : (
           <input {...props} />
@@ -94,8 +108,48 @@ export function Editor({ entry, exit, commit }) {
   }
   const current = contacts.get(id)
   const names = users.filter((u) => u.active && isSalesRep(u)).map((u) => u.name)
-  const suggested = deal?.owner || task?.owner || current?.responsable
-  const owner = names.includes(suggested) ? suggested : names.includes(profile) ? profile : ''
+  const isExisting = Boolean(kind === 'task' ? task : kind === 'deal' ? deal : false)
+  const existingOwner = kind === 'task' ? task?.owner ?? '' : kind === 'deal' ? deal?.owner ?? '' : ''
+  const effectiveDeal = kind === 'task' ? deals.find((d) => d.id === link) || null : deal || null
+  const dealOwner = kind === 'task' ? effectiveDeal?.owner || '' : ''
+  const contactOwner = current?.responsable || ''
+
+  const [assignment, setAssignment] = useState(() =>
+    createInitialAssignmentState({
+      kind,
+      isExisting,
+      existingOwner,
+      dealOwner,
+      contactOwner,
+      profile,
+      activeAdvisors: names,
+    }),
+  )
+
+  useEffect(() => {
+    if (kind === 'task' && link && !deals.some((d) => d.id === link && d.lead === id)) {
+      setLink('')
+    }
+  }, [id, link, kind, deals])
+
+  useEffect(() => {
+    setAssignment((prev) =>
+      applyContextChange(prev, {
+        kind,
+        dealOwner,
+        contactOwner,
+        profile,
+        activeAdvisors: names,
+      }),
+    )
+  }, [id, link, dealOwner, contactOwner, profile, kind, names.join('|')])
+
+  const assignmentView = resolveAssignmentView(assignment, {
+    kind,
+    dealOwner,
+    activeAdvisors: names,
+  })
+  const { ownerInactive, dealOwnerInactive, noActiveAdvisors } = assignmentView
   const shared =
     kind === 'chat' && current.telKey && leads.some((l) => l.id !== current.id && l.telKey === current.telKey)
   const [past, acceptPast] = useState(false)
@@ -147,7 +201,7 @@ export function Editor({ entry, exit, commit }) {
       confirm(true)
     } else exit()
   }
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
     if (ask || kind === 'inbox') return
     const values = Object.fromEntries(new FormData(e.currentTarget))
@@ -160,6 +214,13 @@ export function Editor({ entry, exit, commit }) {
       return fail('Completa los campos sin dejar solo espacios.')
     if (kind === 'user' && users.some((u) => u.id !== user?.id && norm(u.name) === norm(values.name.trim())))
       return fail('Usa un nombre visible distinto para identificar al usuario.')
+    if (['deal', 'task'].includes(kind)) {
+      const checkOwner = validateAssignmentForSave(assignment, { activeAdvisors: names })
+      if (!checkOwner.ok) {
+        if (checkOwner.error === NO_ACTIVE_ADVISORS_MSG) return
+        return fail(checkOwner.error)
+      }
+    }
     if (
       kind === 'task' &&
       outcome === 'Pendiente' &&
@@ -177,7 +238,8 @@ export function Editor({ entry, exit, commit }) {
         values.name.trim().startsWith('Zona · '))
     )
       return fail('Elige un nombre de usuario distinto de los filtros y un equipo válido.')
-    commit({ ...values, lead: id, link, outcome })
+    const result = await commit({ ...values, lead: id, link, outcome })
+    if (result?.ok === false) fail(result.error)
   }
   return (
     <dialog
@@ -367,14 +429,34 @@ export function Editor({ entry, exit, commit }) {
             </>
           )}
           {['task', 'deal'].includes(kind) && (
-            <Field
-              key={id}
-              title="Asesor"
-              name="owner"
-              items={[...new Set([...(owner ? [owner] : []), ...names])]}
-              required
-              defaultValue={owner || names[0]}
-            />
+            <>
+              <Field
+                key={`${kind}-${task?.id || deal?.id || 'new'}`}
+                title="Asesor"
+                name="owner"
+                items={assignmentView.options}
+                value={assignmentView.value}
+                onChange={(e) => {
+                  const owner = e.target.value
+                  setAssignment((prev) => applyExplicitSelection(prev, owner))
+                }}
+              />
+              {noActiveAdvisors && (
+                <p className="hint" role="alert">
+                  {NO_ACTIVE_ADVISORS_MSG}
+                </p>
+              )}
+              {dealOwnerInactive && (
+                <p className="hint" role="status">
+                  {INACTIVE_DEAL_OWNER_MSG}
+                </p>
+              )}
+              {ownerInactive && (
+                <p className="hint" role="status">
+                  Responsable actual inactivo ({assignmentView.value}). Se conservará salvo reasignación explícita a un asesor activo.
+                </p>
+              )}
+            </>
           )}
           {kind === 'chat' && (
             <>

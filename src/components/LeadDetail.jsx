@@ -1,8 +1,16 @@
 import { isSalesRep } from '../lib/roles.js'
 import {isOpen} from '../lib/sales'
 import {ContactSales} from './Commercial'
-import {Sales} from './salesContext'
-import {useContext} from 'react'
+import { useCRM } from './salesContext'
+import {
+  createInitialAssignmentState,
+  applyContextChange,
+  applyExplicitSelection,
+  resolveAssignmentView,
+  validateAssignmentForSave,
+  NO_ACTIVE_ADVISORS_MSG,
+  INACTIVE_DEAL_OWNER_MSG,
+} from '../lib/assignment'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Badge from './Badge'
 import { Icon } from './Icons'
@@ -26,9 +34,9 @@ const checks = {
   accion: (v) => (v.trim() ? '' : 'Describe la acción a realizar.'),
 }
 
-function useDraft(initial, onDirtyChange) {
+function useDraft(initial, onDirtyChange, extraDirty = false) {
   const [values, setValues] = useState(initial)
-  const dirty = Object.keys(initial).some((k) => values[k] !== initial[k])
+  const dirty = extraDirty || Object.keys(initial).some((k) => values[k] !== initial[k])
   useEffect(() => {
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
@@ -52,7 +60,7 @@ function InlineForm({ title, children, onSubmit, onCancel, submitLabel }) {
 }
 
 function DealChoice({lead,value,onChange}) {
-  const choices=useContext(Sales).deals.filter(d=>d.lead===lead.id&&isOpen(d))
+  const choices=useCRM().deals.filter(d=>d.lead===lead.id&&isOpen(d))
   if(!choices.length)return null
   return <label className={labelCls}>Vincular a oportunidad
     <select className={inputCls} value={value} onChange={onChange}>
@@ -62,11 +70,11 @@ function DealChoice({lead,value,onChange}) {
   </label>
 }
 function DealNote({id}) {
-  const deal=useContext(Sales).deals.find(d=>d.id===id)
+  const deal=useCRM().deals.find(d=>d.id===id)
   return deal?<p className="text-xs text-ink2">{deal.title} · {deal.stage}</p>:null
 }
 function InteractionForm({ lead,onSave, onCancel, onDirtyChange }) {
-  const types=useContext(Sales).remote?.catalogs.interactionTypes??INTERACTION_TYPES
+  const types=useCRM().remote?.catalogs.interactionTypes??INTERACTION_TYPES
   const [initial] = useState(() => ({ deal:'', tipo: types[0], nota: '', fecha: todayISO(), canal: '', interes: '', interesOtro: '' }))
   const [v, setV] = useDraft(initial, onDirtyChange)
   const [errors, setErrors, clear] = useFormErrors()
@@ -137,11 +145,44 @@ function InteractionForm({ lead,onSave, onCancel, onDirtyChange }) {
 
 function FollowupForm({ lead,onSave, onCancel, onDirtyChange }) {
   const [initial] = useState(() => ({ deal:'', accion: '', dia: '', mes: '', anio: '', hora: '', minuto: '' }))
-  const [v, setV] = useDraft(initial, onDirtyChange)
+  const [ownerTouched, touchOwner] = useState(false)
+  const [v, setV] = useDraft(initial, onDirtyChange, ownerTouched)
   const [errors, setErrors, clear] = useFormErrors()
+  const { users, deals, profile } = useCRM()
+  const activeAdvisors = users.filter((u) => u.active && isSalesRep(u)).map((u) => u.name)
+  const effectiveDeal = deals.find((d) => d.id === v.deal) || null
+  const dealOwner = effectiveDeal?.owner || ''
+  const contactOwner = lead.responsable || ''
+  const [assignment, setAssignment] = useState(() =>
+    createInitialAssignmentState({
+      kind: 'task',
+      isExisting: false,
+      dealOwner,
+      contactOwner,
+      profile,
+      activeAdvisors,
+    }),
+  )
+  useEffect(() => {
+    setAssignment((prev) =>
+      applyContextChange(prev, {
+        kind: 'task',
+        dealOwner,
+        contactOwner,
+        profile,
+        activeAdvisors,
+      }),
+    )
+  }, [dealOwner, contactOwner, profile, activeAdvisors.join('|')])
+  const assignmentView = resolveAssignmentView(assignment, {
+    kind: 'task',
+    dealOwner,
+    activeAdvisors,
+  })
+  const contactOwnerInactive = Boolean(!dealOwner && contactOwner && !activeAdvisors.includes(contactOwner) && !assignmentView.value)
   const [warnPast, setWarnPast] = useState(false)
-  const refs = { accion: useRef(null), dia: useRef(null), mes: useRef(null), anio: useRef(null), hora: useRef(null), minuto: useRef(null) }
-  const FIELD_ORDER = ['accion', 'dia', 'mes', 'anio', 'hora', 'minuto']
+  const refs = { accion: useRef(null), owner: useRef(null), dia: useRef(null), mes: useRef(null), anio: useRef(null), hora: useRef(null), minuto: useRef(null) }
+  const FIELD_ORDER = ['accion', 'owner', 'dia', 'mes', 'anio', 'hora', 'minuto']
   const parsed = validateDateTime(v)
   const calValue = validateDateTime({ ...v, hora: '0', minuto: '0' }).value.slice(0, 10)
 
@@ -164,23 +205,62 @@ function FollowupForm({ lead,onSave, onCancel, onDirtyChange }) {
     setWarnPast(false)
   }
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
     const next = { ...parsed.errors }
     if (!v.accion.trim()) next.accion = checks.accion(v.accion)
+    const checkOwner = validateAssignmentForSave(assignment, { activeAdvisors })
+    if (!checkOwner.ok && !assignmentView.noActiveAdvisors) next.owner = checkOwner.error
     setErrors(next)
     const first = FIELD_ORDER.find((k) => next[k])
     if (first) return refs[first].current?.focus()
+    if (!checkOwner.ok) return refs.owner.current?.focus()
     if (parseLocal(parsed.value) < new Date() && !warnPast) {
       setWarnPast(true)
       return refs.dia.current?.focus()
     }
-    onSave({ deal:v.deal, accion: v.accion.trim(), fechaHora: parsed.value })
+    const result = await onSave({ deal: v.deal, accion: v.accion.trim(), fechaHora: parsed.value, owner: checkOwner.owner })
+    if (result?.ok === false) setErrors({ owner: result.error })
   }
 
   return (
     <InlineForm title="Programar seguimiento" onSubmit={submit} onCancel={onCancel} submitLabel={warnPast ? 'Guardar como vencido' : 'Guardar seguimiento'}>
       <DealChoice lead={lead} value={v.deal} onChange={set('deal')}/>
+      <Field id="fu-owner" label="Asesor" required error={errors.owner}>
+        <select
+          ref={refs.owner}
+          id="fu-owner"
+          value={assignmentView.value}
+          onChange={(e) => {
+            const owner = e.target.value
+            touchOwner(true)
+            setAssignment((prev) => applyExplicitSelection(prev, owner))
+            if (errors.owner) clear('owner')
+          }}
+          className={inputCls}
+          {...invalidProps('fu-owner', errors.owner)}
+        >
+          {assignmentView.options.map((a) => {
+            const opt = typeof a === 'string' ? { value: a, label: a } : a
+            return (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            )
+          })}
+        </select>
+        {assignmentView.noActiveAdvisors && (
+          <p className="mt-1 text-xs font-medium text-danger" role="alert">
+            {NO_ACTIVE_ADVISORS_MSG}
+          </p>
+        )}
+        {assignmentView.dealOwnerInactive && <p role="status" className="mt-1 text-xs text-ink2">{INACTIVE_DEAL_OWNER_MSG}</p>}
+        {!assignmentView.noActiveAdvisors && contactOwnerInactive && (
+          <p className="mt-1 text-xs text-ink2" role="status">
+            El responsable de este contacto está inactivo. Selecciona quién realizará el seguimiento.
+          </p>
+        )}
+      </Field>
       <Field id="fu-accion" label="Acción" required error={errors.accion}>
         <input ref={refs.accion} id="fu-accion" value={v.accion} onChange={set('accion')} autoComplete="off" placeholder="Ej. Llamar para confirmar requerimientos" className={inputCls} {...invalidProps('fu-accion', errors.accion)} />
       </Field>
@@ -283,7 +363,7 @@ function Manage({ lead, onUpdateLead, mg, setMg }) {
   const setConfirm = (v) => setMg((m) => ({ ...m, confirm: v }))
   const [status, setStatus] = useState('')
   const collab = lead.colaboradores ?? []
-  const { remote, users } = useContext(Sales)
+  const { remote, users } = useCRM()
   const persistent = !!remote
   const editable = !remote || ['Sistemas','Coordinación','Gerencia'].includes(remote.me.role)
     || (remote.me.role==='Asesor' && remote.me.name===lead.responsable)
@@ -429,7 +509,7 @@ function Manage({ lead, onUpdateLead, mg, setMg }) {
 }
 
 export default function LeadDetail({ lead, intent, onUpdateLead, now, notice, excluded, offPage, onRemoveCriterion, onClose, onDirtyChange, onAddInteraction, onAddFollowup, guard }) {
-  const persistent=!!useContext(Sales).remote
+  const persistent=!!useCRM().remote
   const [form, setForm] = useState(intent === 'int' ? 'int' : null)
   const [formDirty, setDirty] = useState(false)
   const [mg, setMg] = useState(EMPTY_MG)
@@ -544,7 +624,8 @@ export default function LeadDetail({ lead, intent, onUpdateLead, now, notice, ex
             onDirtyChange={setDirty}
             onCancel={() => guard(() => closeForm(btnF), formDirty)}
             onSave={async (data) => {
-              if(await onAddFollowup(lead.id, data) === undefined && persistent) return
+              const result = await onAddFollowup(lead.id, data)
+              if (!result.ok) return result
               setMessage({ text: parseLocal(data.fechaHora) < new Date() ? 'Seguimiento registrado como vencido.' : 'Seguimiento programado.', next: false })
               closeForm(btnF)
             }}

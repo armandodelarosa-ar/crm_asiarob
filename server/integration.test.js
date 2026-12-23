@@ -8,6 +8,8 @@ import { createApi } from './api.js'
 test('CRM en PostgreSQL 16 local',async t=>{
  const name='crm_test_'+randomBytes(6).toString('hex')
  const admin=connect('postgres')
+ // Crear y retirar la base temporal puede tardar más que una consulta de la API.
+ admin.options.options+=' -c statement_timeout=60000'
  await admin.query('create database '+name)
  const db=connect(name)
  const runtime=connect(name,true)

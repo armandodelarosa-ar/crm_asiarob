@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { useCRM } from './salesContext'
 import { Icon } from './Icons'
-import { money, shortDate } from '../lib/sales'
+import { shortDate } from '../lib/sales'
 import { myDay } from '../lib/myday'
 import { btnPrimary, btnSecondary } from '../lib/ui'
 
@@ -34,6 +34,7 @@ export function ViewToggle() {
 }
 
 function Meter({ label, g }) {
+  const { money } = useCRM()
   if (!g.valid)
     return (
       <div>
@@ -122,7 +123,7 @@ function TaskList({ title, tasks, contacts, dealsById, now, overdue, id, limit, 
 }
 
 export default function MyDay({ memory, memKey }) {
-  const { leads, deals, users, profile, now, contacts, show, openContact, openDash, openBoard, go } = useCRM()
+  const { leads, deals, users, profile, now, contacts, show, openContact, openDash, openBoard, go, money } = useCRM()
   const day = useMemo(() => myDay({ leads, deals, users, name: profile, now }), [leads, deals, users, profile, now])
   const dealsById = useMemo(() => new Map(deals.map((d) => [d.id, d])), [deals])
   if (memory.current.key !== memKey) memory.current = { key: memKey, scroll: 0, over: PAGE, today: PAGE, closing: PAGE, origin: null }

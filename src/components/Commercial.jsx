@@ -2,7 +2,8 @@ import { isSalesRep } from '../lib/roles.js'
 import { useState } from 'react'
 import { useCRM, roles } from './salesContext'
 import { Icon } from './Icons'
-import { shift, startOfWeek, summary, money, shortDate, stages, isOpen, total, audience } from '../lib/sales'
+import { shift, startOfWeek, summary, shortDate, stages, isOpen, total, audience } from '../lib/sales'
+import { CurrencyToggle } from './Currency'
 import { matchesQuery, queryDigits } from '../lib/person'
 import { classifyTasks } from '../lib/tasks'
 import { progress } from '../lib/myday'
@@ -35,6 +36,7 @@ export function Header({ scenario }) {
         ))}
       </nav>
       <div className="profile">
+        <CurrencyToggle />
         {scenario}
         {(!remote||remote.me.role==="Sistemas") && <button
           aria-label="Configuración de sistemas"
@@ -124,7 +126,7 @@ function ContactLink({ id }) {
   )
 }
 export function ContactSales({ lead }) {
-  const { deals, show } = useCRM()
+  const { deals, show, money } = useCRM()
   const mine = deals.filter((d) => d.lead === lead.id)
   const open = (kind, deal) => show(kind, { lead: lead.id, deal })
   return (
@@ -164,7 +166,7 @@ export function ContactSales({ lead }) {
   )
 }
 export function Pulse({ leads }) {
-  const { deals, go, today, scope, now, group } = useCRM()
+  const { deals, go, today, scope, now, group, money } = useCRM()
   const open = deals.filter((d) => isOpen(d) && scope(d.owner))
   const mine = deals.filter((d) => scope(d.owner))
   const won = summary(mine, 'Semana', today)
@@ -227,7 +229,7 @@ function Scope() {
   )
 }
 function Deals() {
-  const { deals, scope, show, contacts, today } = useCRM()
+  const { deals, scope, show, contacts, today, money, usdRate } = useCRM()
   const [search, set] = useState('')
   const [period, setPeriod] = useState('Todas las fechas')
   const rows = deals.filter(
@@ -244,7 +246,7 @@ function Deals() {
   }
   return (
     <>
-      <Title title="Oportunidades" subtitle="Propuestas en MXN por fecha prevista o cierre real.">
+      <Title title="Oportunidades" subtitle={`Propuestas en ${usdRate ? 'USD' : 'MXN'} por fecha prevista o cierre real.`}>
         <Scope />
         <Btn primary onClick={() => show('deal')}>
           + Nueva oportunidad
@@ -417,7 +419,7 @@ function Calendar() {
   )
 }
 function Companies() {
-  const { leads, deals, scope, show, remote, group, assignDemoCompany } = useCRM()
+  const { leads, deals, scope, show, remote, group, assignDemoCompany, money } = useCRM()
   const [query, search] = useState('')
   const [selected, select] = useState(null)
   const [editing, edit] = useState(null)
@@ -531,7 +533,7 @@ function Companies() {
   )
 }
 function Dashboard() {
-  const { deals, users, scope, today, show, profile, go, dashStart } = useCRM()
+  const { deals, users, scope, today, show, profile, go, dashStart, money, usdRate } = useCRM()
   const [period, set] = useState(dashStart)
   const reps = users.filter((u) => isSalesRep(u) && scope(u.name))
   const rows = deals.filter((d) => scope(d.owner))
@@ -557,7 +559,7 @@ function Dashboard() {
         subtitle={
           'Corte al ' +
           new Date().toLocaleDateString('es-MX', { dateStyle: 'long' }) +
-          ' · Ventas ganadas en MXN'
+          ' · Ventas ganadas en ' + (usdRate ? 'USD' : 'MXN')
         }
       >
         <Scope />

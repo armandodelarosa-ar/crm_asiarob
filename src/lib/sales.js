@@ -15,13 +15,14 @@ export function shift(key, n) {
 export function startOfWeek(key) {
   return shift(key, -((new Date(key + 'T12:00').getDay() + 6) % 7))
 }
-export const money = (n) =>
+// `n` siempre está en MXN; con `usdRate` (pesos por dólar) se muestra convertido.
+export const money = (n, usdRate) =>
   new Intl.NumberFormat('es-MX', {
     style: 'currency',
-    currency: 'MXN',
+    currency: usdRate ? 'USD' : 'MXN',
     maximumFractionDigits: 2,
-    minimumFractionDigits: 0,
-  }).format(n)
+    minimumFractionDigits: usdRate ? 2 : 0,
+  }).format(usdRate ? n / usdRate : n)
 export const shortDate = (k) =>
   new Date(k + 'T12:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })
 export const stages = ['Exploración', 'Propuesta', 'Negociación', 'Ganada', 'Perdida']

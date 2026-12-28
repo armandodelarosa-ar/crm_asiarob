@@ -7,6 +7,10 @@ npm install
 npm run dev
 ```
 
+## Moneda (MXN / USD)
+
+Los importes se capturan y guardan **siempre en MXN**. El selector del encabezado solo cambia la visualización: en USD convierte todos los montos (incluidos cierres anteriores) con el tipo de cambio FIX de Banxico vigente, consultado desde el navegador en [Frankfurter](https://frankfurter.dev) (sin token). Se actualiza cada hora; si el servicio falla usa el último valor guardado en el navegador y, si no existe, muestra pesos con un aviso.
+
 ## Índice de lectura para desarrolladores y agentes de IA
 
 Antes de modificar código o proponer cambios, consulta la documentación en este orden:

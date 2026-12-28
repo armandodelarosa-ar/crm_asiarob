@@ -6,6 +6,7 @@ import { Sales } from './components/salesContext'
 import { Editor } from './components/SalesEditor'
 import { Commercial, Header } from './components/Commercial'
 import MyDay from './components/MyDay'
+import { useCurrency, RateNotice } from './components/Currency'
 import { demoData, defaultUsers, initialConfig, dayKey, isOpen, inScope, withTaskOwners, validateAndResolveSavedOwner } from './lib/sales'
 import { command } from './lib/commands'
 
@@ -21,6 +22,7 @@ const INIT_LIST = { sort: null, page: 1, size: 25 }
 
 export default function App({remote}) {
   const [first]=useState(()=>remote?{leads:[],deals:[]}:demoData())
+  const currency = useCurrency()
   const [tab, setTab] = useState('leads')
   const [demo_leads, setLeads] = useState(() => withTaskOwners(first.leads))
   const [filters, setFilters] = useState(EMPTY_FILTERS)
@@ -348,6 +350,7 @@ export default function App({remote}) {
   return (
     <Sales.Provider
       value={{
+        ...currency,
         remote,
         tab,
         go,
@@ -378,6 +381,7 @@ export default function App({remote}) {
     >
       <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
         <Header scenario={remote ? <button disabled={remote.busy} onClick={()=>guard(remote.logout)}>{remote.busy?"Guardando…":"Salir"}</button> : <ScenarioPanel scenario={scenario} modified={modified} onApply={applyScenario} />} />
+        <RateNotice />
         <main ref={mainRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
           {tab === 'leads' && advisor && contactsView === 'day' ? (
             <MyDay key={'day' + scenarioKey} memory={dayMemory} memKey={profile + '|' + scenarioKey} />

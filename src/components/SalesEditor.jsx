@@ -2,7 +2,7 @@ import { isSalesRep } from '../lib/roles.js'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { Icon } from './Icons'
 import { useCRM, roles } from './salesContext'
-import { shift, stages, isOpen, money } from '../lib/sales'
+import { shift, stages, isOpen } from '../lib/sales'
 import {
   createInitialAssignmentState,
   applyContextChange,
@@ -142,8 +142,9 @@ const titles = {
   contact: 'Datos del contacto',
 }
 export function Editor({ entry, exit, commit }) {
-  const { contacts, config, deals, users, today, leads, profile, remote } = useCRM()
+  const { contacts, config, deals, users, today, leads, profile, remote, money, usdRate } = useCRM()
   const { kind, deal, task, lead, user } = entry
+  const [amount, setAmount] = useState(deal?.amount ?? '')
   const [userRole, setUserRole] = useState(user?.role ?? roles[0])
   const [id, pick] = useState(lead || '')
   const [search, filter] = useState('')
@@ -392,7 +393,9 @@ export function Editor({ entry, exit, commit }) {
                 step="0.01"
                 required
                 defaultValue={deal?.amount}
+                onChange={(e) => setAmount(e.target.value)}
               />
+              {usdRate && +amount > 0 && <small>Equivale a {money(+amount)} con el tipo de cambio actual.</small>}
               <Field
                 title="Etapa"
                 name="stage"

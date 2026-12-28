@@ -39,6 +39,71 @@ function Field({ title, items, children, ...props }) {
     </label>
   )
 }
+function MachineField({ initial = '' }) {
+  const [value, setValue] = useState(initial)
+  const [items, setItems] = useState(null)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 12000)
+    let mounted = true
+    async function load() {
+      try {
+        const response = await fetch('https://desarrollotecnologicoar.com/api19/cotizaciones/catalogo-equipos', {
+          signal: controller.signal,
+          credentials: 'omit',
+        })
+        if (!response.ok) throw Error()
+        const data = await response.json()
+        if (!data.ok || !Array.isArray(data.items)) throw Error()
+        const active = data.items
+          .filter(item => item.activo && item.nombre?.trim() && item.marca)
+          .sort((a, b) => a.orden - b.orden)
+        if (mounted) setItems(active)
+      } catch {
+        if (mounted) setItems([])
+      } finally {
+        clearTimeout(timeout)
+      }
+    }
+    load()
+    return () => {
+      mounted = false
+      clearTimeout(timeout)
+      controller.abort()
+    }
+  }, [attempt])
+
+  const brands = [...new Set((items ?? []).map(item => item.marca))].sort()
+  return (
+    <div>
+      <Field title="Máquina o solución CNC">
+        <select name="title" required value={value} onChange={e => setValue(e.target.value)}>
+          <option value="">{items === null ? 'Cargando equipos…' : 'Selecciona un equipo'}</option>
+          {initial && !items?.some(item => item.nombre === initial) && (
+            <option value={initial}>{initial} (actual)</option>
+          )}
+          {brands.map(brand => (
+            <optgroup key={brand} label={brand.toUpperCase()}>
+              {items.filter(item => item.marca === brand).map(item => (
+                <option key={item.id} value={item.nombre}>{item.nombre}</option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </Field>
+      {items?.length === 0 && (
+        <p role="alert">Catálogo de equipos no disponible.{' '}
+          <button type="button" className="underline" onClick={() => {
+            setItems(null)
+            setAttempt(n => n + 1)
+          }}>Reintentar</button>
+        </p>
+      )}
+    </div>
+  )
+}
 function Inbox({ query }) {
   const { leads, show, config } = useCRM()
   const matches = leads.filter((l) => l.celular && matchesQuery(l, norm(query), queryDigits(query)))
@@ -317,13 +382,7 @@ export function Editor({ entry, exit, commit }) {
           )}
           {kind === 'deal' && (
             <>
-              <Field
-                title="Máquina o solución CNC"
-                name="title"
-                required
-                defaultValue={deal?.title}
-                placeholder="Ej. Router CNC 1325"
-              />
+              <MachineField initial={deal?.title} />
               <Field
                 title="Importe en MXN"
                 name="amount"

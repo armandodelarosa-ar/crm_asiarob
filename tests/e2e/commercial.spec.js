@@ -84,8 +84,17 @@ test('Venta ganada suma una vez y recompra perdida conserva cliente y ventas',as
   await p.getByLabel('Buscar empresa o contacto').fill('Valeria Ríos')
   const client=task(p,'Valeria Ríos')
   await expect(client).toContainText('1 compra')
+  await p.route('**/api19/cotizaciones/catalogo-equipos', route => route.fulfill({
+    json: {ok:true,items:[
+      {id:'1',marca:'asia',nombre:'WorksR',activo:true,orden:5},
+      {id:'2',marca:'blade',nombre:'APEX',activo:true,orden:26},
+      {id:'3',marca:'blade',nombre:'Inactivo',activo:false,orden:1},
+    ]}
+  }))
   await button(client,'Recompra').click()
-  await p.getByLabel('Máquina o solución CNC').fill('Recompra A15')
+  const machine = p.getByLabel('Máquina o solución CNC')
+  await expect(machine.locator('optgroup option')).toHaveText(['WorksR','APEX'])
+  await machine.selectOption('APEX')
   await p.getByLabel('Importe en MXN').fill('90000')
   await select(p,'Etapa','Perdida')
   await p.getByLabel('Motivo de pérdida').fill('Sin presupuesto')
@@ -94,7 +103,7 @@ test('Venta ganada suma una vez y recompra perdida conserva cliente y ventas',as
   await expect(client).toContainText('1 compra')
   expect(await weekly(p)).toBe(before+348000)
   await button(p,'Oportunidades').click()
-  await expect(task(p,'Recompra A15')).toHaveCount(1)
+  await expect(task(p,'APEX')).toHaveCount(1)
 })
 
 for(const name of ['Carlos R.','Ana P.','Sofía G.']) {

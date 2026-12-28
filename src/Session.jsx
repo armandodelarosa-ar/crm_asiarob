@@ -46,7 +46,7 @@ export default function Session(){
   if(state) return <App remote={{...state,save,logout,busy}}/>
   return <main className="grid min-h-dvh place-items-center bg-canvas p-6 text-ink">
     <form onSubmit={login} className="grid w-full max-w-sm gap-5 rounded-xl border border-line bg-white p-8 shadow-sm">
-      <div><small>Asia Robótica{import.meta.env.VITE_PUBLIC_CRM==='yes'?'':' · Desarrollo local'}</small><h1 className="text-2xl font-semibold">Acceso al CRM</h1></div>
+      <div><small>Asia Robótica{import.meta.env.CRM_REAL?' · Producción · Datos reales':import.meta.env.VITE_PUBLIC_CRM==='yes'?'':' · Desarrollo local'}</small><h1 className="text-2xl font-semibold">Acceso al CRM</h1></div>
       <label>Usuario<input className="mt-1 block w-full rounded border border-line p-2" required name="name" autoComplete="username"/></label>
       <label>Contraseña<input className="mt-1 block w-full rounded border border-line p-2" name="password" type="password" required autoComplete="current-password"/></label>
       {error && <p role="alert">{error}</p>}

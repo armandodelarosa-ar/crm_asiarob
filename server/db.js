@@ -20,7 +20,7 @@ export async function provision(db,id,password) {
 }
 
 export async function migrate(db) {
-  for(const name of ['001_crm','002_catalogs','003_access','004_share_percentage','005_coordinator','006_companies']){
+  for(const name of ['001_crm','002_catalogs','003_access','004_share_percentage','005_coordinator','006_companies','007_user_email']){
     await db.query(await readFile(new URL('../db/'+name+'.sql',import.meta.url),'utf8'))
   }
 }

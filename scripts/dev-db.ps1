@@ -1,4 +1,4 @@
-param([ValidateSet('start','stop','test','api','init')][string]$Action='start')
+param([ValidateSet('start','stop','test','api','init','calendar')][string]$Action='start')
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $root=Join-Path $env:LOCALAPPDATA 'AsiaRobotica-CRM16'
@@ -22,12 +22,13 @@ if ($LASTEXITCODE) {
  Check-Exit
 }
 if ($Action -eq 'start') {exit}
-if ($Action -in 'api','test') {
+if ($Action -in 'api','test','calendar') {
  $env:CRM_RUNTIME_KEY=(Get-Content "$root/runtime.key" -Raw).Trim()
 }
-if ($Action -ne 'api') { $env:CRM_LOCAL_KEY=(Get-Content $key -Raw).Trim() }
+if ($Action -notin 'api','calendar') { $env:CRM_LOCAL_KEY=(Get-Content $key -Raw).Trim() }
 try {
  if ($Action -eq 'api') {node server/index.js}
+ elseif ($Action -eq 'calendar') {node server/index.js --calendar-sync}
  elseif ($Action -eq 'test') {node --test server/integration.test.js}
  else {node server/setup.js}
  Check-Exit

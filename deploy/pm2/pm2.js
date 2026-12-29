@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import pg from 'pg'
 import { createApi } from './api.js'
+import { loadCalendar, runSyncCommand } from './calendar.js'
 
 const read = async file => (await readFile('/run/asiarob-crm/'+file,'utf8')).trim()
 const pool = new pg.Pool({
@@ -18,9 +19,16 @@ try {
     await pool.end()
     console.log('Conexión CRM verificada')
   } else {
-    const server=createApi(pool,'ventascrm.desarrollotecnologicoar.com')
-    server.listen(13101,'127.0.0.1')
-    for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
+    const calendar=await loadCalendar(pool,process.env.CRM_GOOGLE_KEY ??
+      '/home/berny/.config/asiarob-crm/google-key.json')
+    if(process.argv.includes('--calendar-sync')){
+      await runSyncCommand(calendar)
+      await pool.end()
+    } else {
+      const server=createApi(pool,'ventascrm.desarrollotecnologicoar.com',calendar)
+      server.listen(13101,'127.0.0.1')
+      for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
+    }
   }
 } catch(e){
   console.error('No se pudo iniciar la API del CRM',e.code??e.name)

@@ -326,6 +326,7 @@ export default function App({remote}) {
         ...user,
         id: user?.id || nextId('u'),
         name: v.name.trim(),
+        email: v.email.trim(),
         team: v.team.trim(),
         role: user?.role || v.role,
         coordinatorId: v.coordinatorId || null,

@@ -5,7 +5,7 @@ import { derive } from './db.js'
 import { snapshot } from './read.js'
 import { write, check } from './write.js'
 
-export function createApi(pool, productionHost) {
+export function createApi(pool, productionHost, calendar) {
   const app=express()
   const sessions=new Map()
   const attempts=new Map()
@@ -85,6 +85,8 @@ export function createApi(pool, productionHost) {
         result={id,state:await snapshot(q,me)}
       }
       await q('COMMIT')
+      if(calendar && !read && req.path.startsWith('/tasks'))
+        calendar.sync(result.id,state.leads.flatMap(l=>l.tareas).find(t=>t.id===result.id)?.owner)
       if(!read && req.path.startsWith('/users/') && (req.body.password||req.body.active===false))
         for(const [key,s] of sessions) if(s.id===result.id) sessions.delete(key)
       res.json(result)

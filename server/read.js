@@ -1,5 +1,5 @@
 export async function snapshot(q, me) {
-  const users = await q(`select u.id,u.name,u.role,u.active,coalesce(t.name,'') team,
+  const users = await q(`select u.id,u.name,u.role,u.active,coalesce(u.google_email,'') email,coalesce(t.name,'') team,
     u.coordinator_id "coordinatorId",coalesce(monthly_goal,0)::float8 goal,coalesce(weekly_goal,0)::float8 week
     from crm.users u left join crm.teams t on t.id=u.team_id order by u.name`)
   const [catalogs] = await q(`select

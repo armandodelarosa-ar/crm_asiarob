@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { randomBytes } from 'node:crypto'
+import { randomBytes,generateKeyPairSync } from 'node:crypto'
 import { connect,grants,migrate,provision } from './db.js'
 import { createApi } from './api.js'
+import { createCalendar } from './calendar.js'
 
 test('CRM en PostgreSQL 16 local',async t=>{
  const name='crm_test_'+randomBytes(6).toString('hex')
@@ -13,7 +14,8 @@ test('CRM en PostgreSQL 16 local',async t=>{
  await admin.query('create database '+name)
  const db=connect(name)
  const runtime=connect(name,true)
- const server=createApi(runtime).listen(0,'127.0.0.1')
+ const synced=[]
+ const server=createApi(runtime,undefined,{sync:(...args)=>synced.push(args)}).listen(0,'127.0.0.1')
  t.after(async()=>{
    await new Promise(r=>server.close(r))
    await runtime.end()
@@ -45,6 +47,10 @@ test('CRM en PostgreSQL 16 local',async t=>{
  await post('users',{name:'Luis',team:'Sur',role:'Asesor',password})
  await post('users',{name:'Elena',team:'Sur',role:'Asesor',password})
  await post('users',{name:'Mar',team:'Sur',role:'Mercadotecnia',password})
+ await call('PATCH','users/'+advisor,{email:'no-es-correo'},400)
+ await call('PATCH','users/'+advisor,{email:' ana@test.com '})
+ await call('PATCH','users/'+advisor,{team:'Centro'})
+ assert.equal((await call('GET','users/'+advisor)).email,'ana@test.com')
  await call('PUT','settings',{sender:'test@example.com',line:'Centro',showSource:true})
  await call('PUT','goals',{goals:[{id:advisor,week:50,goal:200}]})
  const data={nombres:"O'Connor",apellidos:'Test',celular:'5512345678',responsable:'Ana',email:'a@example.com'}
@@ -97,6 +103,20 @@ test('CRM en PostgreSQL 16 local',async t=>{
  assert.equal((await call('GET','tasks')).length,1)
  await post('tasks/'+task+'/complete',{lead,reason:'Hecho'})
  await post('tasks/'+task+'/complete',{lead,reason:'Hecho'},409)
+ assert.deepEqual(synced,[[task,undefined],[task,'Ana'],[task,'Ana']])
+ const events=[]
+ const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,
+   privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}})
+ const calendar=createCalendar(runtime,{client_email:'crm@test',private_key:privateKey},
+   async(url,options)=>{
+     if(options.headers) events.push(JSON.parse(options.body))
+     return Response.json({access_token:'x'})
+   })
+ assert.equal(await calendar.sync(task,'Ana'),true)
+ assert.equal(events.length,1)
+ assert.equal(events[0].summary,"✅ Confirmar · O'Connor Test")
+ assert.equal(events[0].start.dateTime,'2026-12-22T09:30:00')
+ assert.equal(events[0].end.dateTime,'2026-12-22T10:00:00')
  token=await login('Mar')
  await post('leads',data,403)
  const campaign=await post('campaigns',{subject:'Prueba',body:'Contenido',segment:'Todos'})

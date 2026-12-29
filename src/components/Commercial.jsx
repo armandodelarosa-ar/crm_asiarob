@@ -750,6 +750,7 @@ function Admin() {
                   {u.role} · {u.team} · {u.active ? 'Activo' : 'Baja'}{' '}
                   {u.reset ? '· Restablecimiento simulado' : ''}
                 </small>
+                <small>{u.email || 'Sin correo para calendario'}</small>
                 {u.role === 'Asesor' && <small>Coordinador · {users.find(c => c.id === u.coordinatorId)?.name ?? 'Sin asignar'}</small>}
                 {u.role === 'Coordinación' && (
                   <small>Asesores a cargo · {users.filter(a => a.coordinatorId === u.id)

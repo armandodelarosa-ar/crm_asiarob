@@ -594,6 +594,7 @@ export function Editor({ entry, exit, commit }) {
           {kind === 'user' && (
             <>
               <Field title="Nombre visible" name="name" readOnly={!!user} required defaultValue={user?.name} />
+              <Field title="Correo de Google (para agendar seguimientos)" name="email" type="email" defaultValue={user?.email} />
               <Field title="Perfil" name="role" items={roles} value={userRole} onChange={e => setUserRole(e.target.value)} disabled={!!user} />
               {userRole === 'Asesor' && (
                 <Field title="Coordinador a cargo">

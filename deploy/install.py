@@ -159,7 +159,7 @@ def database():
     pg('psql','-X','-w','-v','ON_ERROR_STOP=1','-d','postgres',
        data=b"ALTER ROLE crm_runtime PASSWORD '"+verifier(key)+b"';\n",private=True)
     step('Aplicar las migraciones y permisos del CRM')
-    for name in ['db/001_crm.sql','db/002_catalogs.sql','db/003_access.sql','db/004_share_percentage.sql','db/005_coordinator.sql','db/006_companies.sql','deploy/grants.sql']:
+    for name in ['db/001_crm.sql','db/002_catalogs.sql','db/003_access.sql','db/004_share_percentage.sql','db/005_coordinator.sql','db/006_companies.sql','db/007_user_email.sql','deploy/grants.sql']:
         sql("SET ROLE crm_owner;\n"+Path(name).read_text(encoding='utf8'),DB)
     sql("ALTER ROLE crm_runtime LOGIN;")
 

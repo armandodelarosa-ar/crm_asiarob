@@ -59,6 +59,8 @@ export async function write(q,s,method,path,b){
       check(roles.includes(role) && !roles.includes(b.name))
       const active=b.active??old?.active??true
       check(typeof active==='boolean' && (id!==me.id||active))
+      const email = b.email === undefined ? old?.email ?? '' : String(b.email).trim()
+      check(!email || EMAIL_RE.test(email), 400, 'Escribe un correo válido')
       const coordinatorId = b.coordinatorId === undefined ? old?.coordinatorId ?? null : b.coordinatorId
       if (coordinatorId !== null && coordinatorId !== '') {
         check(role === 'Asesor' && users.some(u => u.id === coordinatorId && u.active && u.role === 'Coordinación'),
@@ -68,8 +70,8 @@ export async function write(q,s,method,path,b){
         await q('update crm.users set coordinator_id=null where coordinator_id=$1',[id])
       }
       const [team]=await q('insert into crm.teams(name) values($1) on conflict(name) do update set name=excluded.name returning id',[required(b.team??old?.team)])
-      if(old) await q('update crm.users set team_id=$1,active=$2,coordinator_id=$3 where id=$4',[team.id,active,coordinatorId || null,id])
-      else await q('insert into crm.users(id,name,role,team_id,active,monthly_goal,weekly_goal,coordinator_id) values($1,$2,$3,$4,$5,0,0,$6)',[id,required(b.name),role,team.id,active,coordinatorId || null])
+      if(old) await q('update crm.users set team_id=$1,active=$2,coordinator_id=$3,google_email=$4 where id=$5',[team.id,active,coordinatorId || null,email || null,id])
+      else await q('insert into crm.users(id,name,role,team_id,active,monthly_goal,weekly_goal,coordinator_id,google_email) values($1,$2,$3,$4,$5,0,0,$6,$7)',[id,required(b.name),role,team.id,active,coordinatorId || null,email || null])
       if(!old || b.password){
         check(typeof b.password==='string' && b.password.length>=12 && b.password.length<=256,400,'Usa una contraseña de 12 a 256 caracteres')
         await provision(db,id,b.password)
